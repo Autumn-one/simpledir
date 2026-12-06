@@ -371,7 +371,11 @@ impl Explorer {
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
-        if self.quick_look.open && self.preview.update(cx, |p, cx| p.look_select_all(cx)) {
+        if self.quick_look.open
+            && self
+                .preview
+                .update(cx, preview::PreviewPane::look_select_all)
+        {
             return;
         }
         if self.search.mode {
@@ -429,7 +433,11 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.quick_look.open && self.preview.update(cx, |p, cx| p.look_open_selection(cx)) {
+        if self.quick_look.open
+            && self
+                .preview
+                .update(cx, preview::PreviewPane::look_open_selection)
+        {
             return;
         }
         // "Similar results" isn't an item: Enter opens or closes them.

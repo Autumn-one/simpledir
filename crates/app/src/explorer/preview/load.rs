@@ -753,10 +753,10 @@ impl PreviewPane {
     /// Replace the preview and drop the old image from the GPU atlas so memory doesn't grow while
     /// browsing images.
     pub(super) fn set_preview(&mut self, preview: Option<Preview>, cx: &mut Context<Self>) {
-        if self.preview.as_ref().map(|p| &p.path) != preview.as_ref().map(|p| &p.path) {
-            self.look_folder = super::look_folder::LookFolder::default();
-        } else {
+        if self.preview.as_ref().map(|p| &p.path) == preview.as_ref().map(|p| &p.path) {
             self.look_folder.cancel_drag();
+        } else {
+            self.look_folder = super::look_folder::LookFolder::default();
         }
         match self.preview.take() {
             Some(Preview {
