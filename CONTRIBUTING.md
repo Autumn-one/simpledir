@@ -112,19 +112,22 @@ the same format as changesets and knope, with the two translations added (see
 `.changeset/README.md`): Arke shows each version's notes in the user's language, from the three
 changelogs built into the exe.
 
-Stable release:
+To publish a stable release to SimpleDir, push the release commit and its tag:
 
 ```bash
-cargo xtask version            # consume changesets, bump Cargo.toml, update CHANGELOG.md
+cargo xtask version            # consume changesets, bump Cargo.toml, update the changelogs
 cargo xtask licenses           # refresh THIRD_PARTY_LICENSES.md (git add it if it is new)
-git commit -am "chore(release): 0.2.0"
-git tag v0.2.0
-git push --follow-tags         # the release workflow tests, builds and publishes
+git commit -am "chore(release): 0.0.2"
+git tag -a v0.0.2 -m "Release 0.0.2"
+git push --no-follow-tags origin main
+git push --no-follow-tags origin tag v0.0.2
 ```
 
 The release workflow fails if the tag isn't the version xtask would publish (the `Cargo.toml`
 version for stable, the next version plus `-rc.N` for an RC). Tests and the build run with a
 read-only token; only the final job, which uploads what was built, can write to the repo.
+The publish job reads the repository's `MINISIGN_SECRET_KEY` Actions secret. Use
+`cargo xtask sign-check` to verify that the key matches the public key embedded in the app.
 
 `cargo xtask build <nightly|rc|stable>` packages locally into `dist/` (`arke-<version>.exe` for
 x64 and `arke-<version>-arm64.exe`, each with a `.sha256` used by the updater, release notes and
