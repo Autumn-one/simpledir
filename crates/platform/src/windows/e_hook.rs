@@ -123,6 +123,7 @@ pub(crate) fn decide(
 /// Where the hook sends Win+E presses; set while a hook runs.
 static TARGET: OnceLock<Mutex<Option<flume::Sender<WinERequest>>>> = OnceLock::new();
 static E_TAKEN: AtomicBool = AtomicBool::new(false);
+static E_FORWARDED: AtomicBool = AtomicBool::new(false);
 
 fn target() -> &'static Mutex<Option<flume::Sender<WinERequest>>> {
     TARGET.get_or_init(Mutex::default)
@@ -225,6 +226,7 @@ fn run(stop: &StopEvent, stopped: &AtomicBool) {
     // Removes the hook.
     drop(hook);
     E_TAKEN.store(false, Ordering::SeqCst);
+    E_FORWARDED.store(false, Ordering::SeqCst);
     log::info!("Win+E hook: off");
 }
 
@@ -240,6 +242,13 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let down = wparam.0 == WM_KEYDOWN as usize || wparam.0 == WM_SYSKEYDOWN as usize;
         let vk = u16::try_from(info.vkCode).unwrap_or(0);
+        if vk == VK_E && E_FORWARDED.load(Ordering::SeqCst) {
+            if !down {
+                E_FORWARDED.store(false, Ordering::SeqCst);
+            }
+            // SAFETY: repeats and release belong to the native chord already passed through.
+            return unsafe { CallNextHookEx(None, code, wparam, lparam) };
+        }
         let mut taken = E_TAKEN.load(Ordering::SeqCst);
         let verdict = decide(vk, down, key_held, &mut taken);
         E_TAKEN.store(taken, Ordering::SeqCst);
@@ -257,6 +266,7 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
                     }
                 }
                 E_TAKEN.store(false, Ordering::SeqCst);
+                E_FORWARDED.store(true, Ordering::SeqCst);
             }
         }
     }
