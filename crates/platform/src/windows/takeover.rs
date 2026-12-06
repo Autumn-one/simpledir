@@ -1908,7 +1908,7 @@ mod tests {
         early.pending.push(p);
         assert!(opened_reply.send(true).is_ok());
         drop(gone_reply);
-        let failed = early.poll(t0 + OPEN_TIMEOUT + Duration::from_millis(1));
+        let failed = early.poll(t0 + EARLY_OPEN_TIMEOUT + Duration::from_millis(1));
         assert_eq!(failed, vec![(gone.clone(), vec!["a.txt".to_owned()])]);
         assert!(early.pending.is_empty());
         assert!(!early.given_back.take(&opened));
@@ -1930,8 +1930,8 @@ mod tests {
         early.pending.push(p);
         let (p, local_reply) = pending(&local, t0);
         early.pending.push(p);
-        assert!(early.poll(t0 + OPEN_TIMEOUT).is_empty(), "still waiting");
-        let failed = early.poll(t0 + OPEN_TIMEOUT + Duration::from_millis(1));
+        assert!(early.poll(t0 + EARLY_OPEN_TIMEOUT).is_empty(), "still waiting");
+        let failed = early.poll(t0 + EARLY_OPEN_TIMEOUT + Duration::from_millis(1));
         assert_eq!(failed, vec![(network.clone(), vec!["a.txt".to_owned()])]);
         assert!(early.pending.is_empty());
         assert!(early.given_back.take(&network), "given back");
