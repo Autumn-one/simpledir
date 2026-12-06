@@ -147,7 +147,7 @@ impl MessageWindow {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 w!("STATIC"),
-                w!("arke-clipboard"),
+                w!("simpledir-clipboard"),
                 WINDOW_STYLE(0),
                 0,
                 0,

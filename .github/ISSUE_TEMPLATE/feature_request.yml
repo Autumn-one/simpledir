@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest something Arke should do.
+description: Suggest something simpledir should do.
 labels: [enhancement]
 body:
   - type: markdown
@@ -18,7 +18,7 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: How could Arke help?
+      label: How could simpledir help?
   - type: textarea
     id: elsewhere
     attributes:
@@ -31,6 +31,6 @@ body:
       options:
         - label: I searched the existing issues and this one isn't there yet.
           required: true
-        - label: I read [What Arke won't do](https://github.com/Autumn-one/simpledir#what-arke-wont-do).
+        - label: I read [What simpledir won't do](https://github.com/Autumn-one/simpledir#what-arke-wont-do).
           required: true
         - label: If it was already suggested, I added my situation there instead of opening a new issue.

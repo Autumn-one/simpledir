@@ -65,7 +65,7 @@ impl Explorer {
             Some(p) => crate::place_names::shown_name(&self.display.place_names, p)
                 .unwrap_or_else(|| tab_title_for(p))
                 .into(),
-            None => "Arke".into(),
+            None => "simpledir".into(),
         }
     }
 
@@ -316,7 +316,7 @@ impl Explorer {
             ErrorAction::RetryOp(op) => self.retry_op(*op, cx),
             ErrorAction::OpenDefault(path) => self.open_file(path, cx),
             ErrorAction::Login(path) => {
-                // Arke's own dialog (opened by Workspace) asks for credentials and reopens this tab
+                // simpledir's own dialog (opened by Workspace) asks for credentials and reopens this tab
                 // on success. The message and button stay as they are, to be used again after a
                 // cancel or failure. Not rewritten: a new message is read out (an alert) just as
                 // the dialog takes the keyboard, and the dialog's own reading was lost under it
@@ -396,7 +396,7 @@ impl Explorer {
         .detach();
     }
 
-    /// On returning to Arke, recheck network folders since SMB change notifications are sometimes
+    /// On returning to simpledir, recheck network folders since SMB change notifications are sometimes
     /// missed. No-op for local folders.
     pub(crate) fn recheck_network(&self) {
         self.dir_service.recheck();
@@ -411,7 +411,7 @@ impl Explorer {
             || self.cloud.detected(path)
     }
 
-    /// Refreshes sidebar disk capacity (after delete or copy, on returning to Arke, after emptying
+    /// Refreshes sidebar disk capacity (after delete or copy, on returning to simpledir, after emptying
     /// the
     /// recycle bin). Only drives with capacity bars (local fixed and removable); never network
     /// drives.

@@ -1,16 +1,16 @@
-//! Arke's folder-open COM class (#340): the folder verbs' `DelegateExecute` once it was checked to
-//! work (`arke_core::folder_handler::ARKE_CLSID`).
+//! simpledir's folder-open COM class (#340): the folder verbs' `DelegateExecute` once it was checked to
+//! work (`arke_core::folder_handler::SIMPLEDIR_CLSID`).
 //!
-//! With an empty `DelegateExecute` the shell starts `"arke.exe" "%1"` from the calling program's
+//! With an empty `DelegateExecute` the shell starts `"simpledir.exe" "%1"` from the calling program's
 //! process. Programs that block their own child processes (an "Open file location" command in
-//! some office suites) then fail. With Arke's class id the shell asks COM for the class instead:
-//! the resident Arke has registered it ([`serve`]), so the call reaches it over RPC and no process
-//! is started; with no Arke running, COM starts `arke.exe -Embedding`, which becomes the resident
-//! Arke.
+//! some office suites) then fail. With simpledir's class id the shell asks COM for the class instead:
+//! the resident simpledir has registered it ([`serve`]), so the call reaches it over RPC and no process
+//! is started; with no simpledir running, COM starts `simpledir.exe -Embedding`, which becomes the resident
+//! simpledir.
 //!
 //! `Execute` runs on an MTA thread of COM's and only queues the folders; a worker thread routes
-//! them the way `lib.rs` routes a folder argument and hands them to the resident Arke through
-//! its pipe, so the caller never waits for Arke's UI.
+//! them the way `lib.rs` routes a folder argument and hands them to the resident simpledir through
+//! its pipe, so the caller never waits for simpledir's UI.
 //!
 //! Whether COM accepts the class is checked before the verbs rely on it ([`works`]). On some
 //! per-machine installs (the exe under Program Files, a per-user `HKCU` class) DCOM was seen to
@@ -46,11 +46,11 @@ use arke_core::takeover::{Route, Target};
 
 use crate::instance::{self, OpenRequest, Page, Request, SendOutcome};
 
-/// `arke.exe --com-check`: asks COM for Arke's class and exits 0 when it got it ([`works`]).
+/// `simpledir.exe --com-check`: asks COM for simpledir's class and exits 0 when it got it ([`works`]).
 pub(crate) const CHECK_ARG: &str = "--com-check";
 
-/// The class id; the same as `arke_core::folder_handler::ARKE_CLSID`.
-const CLSID: GUID = GUID::from_u128(0x8F3B_6C21_4E7A_4D2B_9C5E_A1D0_4F7E_3340);
+/// The class id; the same as `arke_core::folder_handler::SIMPLEDIR_CLSID`.
+const CLSID: GUID = GUID::from_u128(0xE519_2B54_930F_4CC0_BF1E_4505_1551_8234);
 
 /// How long [`works`] waits for the check: a working class answers in milliseconds; a refused one
 /// makes the caller wait about a minute.
@@ -59,7 +59,7 @@ const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a forwarding server ([`forward_until_idle`]) stays after its last call.
 const IDLE_EXIT: Duration = Duration::from_secs(10);
 
-/// How long a folder waits for the resident Arke's pipe (COM started Arke a moment ago).
+/// How long a folder waits for the resident simpledir's pipe (COM started simpledir a moment ago).
 const PIPE_WAIT: Duration = Duration::from_secs(15);
 
 /// When COM last created or called an object here, in ms since [`START`].
@@ -234,8 +234,8 @@ pub(crate) fn serve() -> flume::Receiver<bool> {
     done
 }
 
-/// COM started this Arke (`-Embedding`) though another one is resident (it had not registered the
-/// class yet, or an older Arke is running): passes each call on to it, then returns once nothing
+/// COM started this simpledir (`-Embedding`) though another one is resident (it had not registered the
+/// class yet, or an older simpledir is running): passes each call on to it, then returns once nothing
 /// called for a while.
 pub(crate) fn forward_until_idle() {
     if !serve().recv().unwrap_or(false) {
@@ -246,14 +246,14 @@ pub(crate) fn forward_until_idle() {
         std::thread::sleep(Duration::from_millis(500));
         let last = Duration::from_millis(LAST_CALL_MS.load(Ordering::Relaxed));
         if START.elapsed().saturating_sub(last) >= IDLE_EXIT {
-            log::info!("folder COM: idle, the forwarding Arke exits");
+            log::info!("folder COM: idle, the forwarding simpledir exits");
             return;
         }
     }
 }
 
 /// Routes one folder from `Execute` like a folder argument (`lib.rs`) and hands it to the
-/// resident Arke.
+/// resident simpledir.
 fn open(name: &str) {
     let (path, page) = match arke_core::takeover::route_argument(name) {
         Route::Explorer(target) => {
@@ -266,7 +266,7 @@ fn open(name: &str) {
         }
         Route::Arke(Target::Home) => (None, None),
         Route::Arke(Target::RecycleBin) => (None, Some(Page::RecycleBin)),
-        // A drive Arke handed to File Explorer (a blank disc it burns, #470) stays there.
+        // A drive simpledir handed to File Explorer (a blank disc it burns, #470) stays there.
         Route::Arke(Target::Folder(path))
             if crate::platform::windows::takeover::handed_to_explorer(&path) =>
         {
@@ -308,7 +308,7 @@ fn open(name: &str) {
     }
 }
 
-/// Whether the shell would reach Arke through COM: runs `arke.exe --com-check` and waits for it
+/// Whether the shell would reach simpledir through COM: runs `simpledir.exe --com-check` and waits for it
 /// for a few seconds at most. Blocking; call from a background thread.
 pub(crate) fn works() -> bool {
     use std::os::windows::process::CommandExt as _;
@@ -354,7 +354,7 @@ pub(crate) fn works() -> bool {
     passed
 }
 
-/// `arke.exe --com-check`: what the shell does, short of calling `Execute`.
+/// `simpledir.exe --com-check`: what the shell does, short of calling `Execute`.
 pub(crate) fn check_cli() -> std::process::ExitCode {
     // Ignored: without COM the activation below fails, and the check says so.
     // SAFETY: first COM call of this short-lived process.
@@ -387,10 +387,10 @@ mod tests {
     #[test]
     fn the_class_id_is_the_one_the_folder_verbs_name() {
         assert!(
-            clsid_text().eq_ignore_ascii_case(arke_core::folder_handler::ARKE_CLSID),
+            clsid_text().eq_ignore_ascii_case(arke_core::folder_handler::SIMPLEDIR_CLSID),
             "{} vs {}",
             clsid_text(),
-            arke_core::folder_handler::ARKE_CLSID
+            arke_core::folder_handler::SIMPLEDIR_CLSID
         );
     }
 

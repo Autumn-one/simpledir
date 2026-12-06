@@ -3,7 +3,7 @@
 //! this test's own `arke-test-fastbin-*` temp folder is touched, and what it recycles comes
 //! back (an interrupted run's leftovers are purged on the next run).
 //!
-//! Run with `cargo test -p arke-app --bin arke live_recycle -- --ignored --test-threads 1`.
+//! Run with `cargo test -p arke-app --bin simpledir live_recycle -- --ignored --test-threads 1`.
 
 use std::sync::atomic::Ordering;
 

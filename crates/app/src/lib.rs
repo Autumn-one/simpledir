@@ -168,12 +168,12 @@ use crate::tray::install_tray;
 use crate::window_place::use_mica;
 use arke_core::takeover::Target;
 
-/// Single binary: `arke.exe --indexd <command>` is the background service (arke-indexd) and opens
+/// Single binary: `simpledir.exe --indexd <command>` is the background service (arke-indexd) and opens
 /// no window.
 #[cfg(windows)]
 const INDEXD_ARG: &str = "--indexd";
 
-/// Runs Arke with this process's command line: what `arke.exe` does (its `main` only calls
+/// Runs Arke with this process's command line: what `simpledir.exe` does (its `main` only calls
 /// this). Returns the process's exit code.
 pub fn run() -> std::process::ExitCode {
     text_input::set_edit_labels(edit_label);
@@ -182,13 +182,13 @@ pub fn run() -> std::process::ExitCode {
     if args.get(1).map(String::as_str) == Some(INDEXD_ARG) {
         return arke_indexd::cli::run(args[2..].to_vec(), Some(INDEXD_ARG));
     }
-    // Before app_main: no log file (it would hold %LOCALAPPDATA%\Arke open), residency or window.
+    // Before app_main: no log file (it would hold %LOCALAPPDATA%\simpledir open), residency or window.
     #[cfg(windows)]
     if args.get(1).map(String::as_str) == Some(uninstall::ARG) {
         rust_i18n::set_locale(&platform::sys::ui_locale());
         return uninstall::run_cli(&args[2..]);
     }
-    // `arke.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
+    // `simpledir.exe --api <json>`: asks the running Arke, prints its reply and exits (`api.rs`).
     // `--api -` reads the request from stdin: Windows PowerShell 5.1 drops the quotes inside an
     // argument it passes to a program, so piping the JSON is the way that works everywhere.
     if args.get(1).map(String::as_str) == Some(api::ARG) {
@@ -294,7 +294,7 @@ fn app_main(mut args: Args) {
         args.path = Some(abs);
     }
 
-    // `arke --quit` (the installer before it replaces the exe): returns once the resident Arke is
+    // `simpledir --quit` (the installer before it replaces the exe): returns once the resident simpledir is
     // gone, so its files are free.
     if args.quit {
         // Only this copy: the installer and uninstaller of one copy must not close another.
@@ -302,10 +302,10 @@ fn app_main(mut args: Args) {
             return;
         };
         match instance::quit_resident_of(&exe, Duration::from_secs(10)) {
-            instance::Quit::Gone => log::info!("--quit: resident Arke gone"),
-            instance::Quit::StillRunning => log::info!("--quit: resident Arke still running"),
+            instance::Quit::Gone => log::info!("--quit: resident simpledir gone"),
+            instance::Quit::StillRunning => log::info!("--quit: resident simpledir still running"),
             instance::Quit::OtherCopy(other) => log::info!(
-                "--quit: the resident Arke is another copy ({}), left running",
+                "--quit: the resident simpledir is another copy ({}), left running",
                 other.display()
             ),
         }
@@ -322,7 +322,7 @@ fn app_main(mut args: Args) {
         return;
     }
     // Started as administrator while the shell isn't (a program running elevated opened a folder,
-    // #451): hand over to the resident Arke as usual, but never become it. With none running, start
+    // #451): hand over to the resident simpledir as usual, but never become it. With none running, start
     // again as the user through the desktop shell before anything else
     // (`platform/src/windows/elevation.rs`). Not when COM started this copy, for the same reason as
     // above (and COM doesn't start it elevated: its class is per user).
@@ -375,10 +375,10 @@ fn app_main(mut args: Args) {
                 }
                 return;
             }
-            // The resident Arke went away or doesn't answer: the copy started as the user deals
+            // The resident simpledir went away or doesn't answer: the copy started as the user deals
             // with it; failing that, a window here without residency.
             outcome if elevated => {
-                // Closes the pipe first, so the new copy can become the resident Arke.
+                // Closes the pipe first, so the new copy can become the resident simpledir.
                 drop(outcome);
                 if !relaunch_tried && platform::sys::start_unelevated(admin) {
                     crashlog::flush(Duration::from_millis(200));
@@ -393,7 +393,7 @@ fn app_main(mut args: Args) {
         None
     };
     if args.quit {
-        log::info!("no resident Arke running");
+        log::info!("no resident simpledir running");
         return;
     }
 
@@ -405,7 +405,7 @@ fn app_main(mut args: Args) {
     let start_page = args.page;
     let start_search = args.search;
     let resident = listener.is_some();
-    // The folder verbs may call the resident Arke over COM (#340).
+    // The folder verbs may call the resident simpledir over COM (#340).
     if resident && bench.is_none() && platform::takeover::registration_allowed() {
         let _ = platform::takeover::serve();
     }
@@ -513,7 +513,7 @@ fn app_main(mut args: Args) {
             );
         }
         // The shell registration follows the setting in every process that is running, resident
-        // or not; only the resident Arke decides whether the folder verbs call it.
+        // or not; only the resident simpledir decides whether the folder verbs call it.
         if bench.is_none() {
             platform::takeover::follow_registration(&store, resident, cx);
         }

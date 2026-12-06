@@ -1,6 +1,6 @@
 //! User settings: pins, favorite tiles, recent folders, tab layout, density, and the Settings page toggles.
 //!
-//! Stored in `%APPDATA%\Arke\settings.json`, never the registry. Reads and writes happen on background
+//! Stored in `%APPDATA%\simpledir\settings.json`, never the registry. Reads and writes happen on background
 //! threads. Startup renders with defaults and updates once the file is read. Writes are debounced to
 //! coalesce bursts, and go to a temp file that is then renamed so a crash cannot leave a broken file.
 //!
@@ -23,7 +23,7 @@ const SAVE_DELAY: Duration = Duration::from_millis(500);
 /// and the file is applied when it arrives (e.g. %APPDATA% on a slow network).
 const STARTUP_WAIT: Duration = Duration::from_millis(60);
 /// Most windows a restored session opens: each takes a moment to open, and many at once would
-/// keep a second `arke.exe` waiting.
+/// keep a second `simpledir.exe` waiting.
 pub(crate) const RESTORED_WINDOWS_MAX: usize = 20;
 /// Number of recent folders to remember.
 pub(crate) const RECENT_MAX: usize = 50;
@@ -1088,7 +1088,7 @@ pub(crate) struct Settings {
     pub(crate) open_with_extra: Vec<PathBuf>,
     /// Start in the background at Windows sign-in, via a shortcut in the Startup folder (no registry).
     pub(crate) autostart: bool,
-    /// A shortcut in the Start menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Arke.lnk`),
+    /// A shortcut in the Start menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\simpledir.lnk`),
     /// rewritten at every start so it follows a moved exe. No registry.
     pub(crate) start_menu: bool,
     /// The first-run card offering the Start menu shortcut was answered or dismissed.
@@ -1688,7 +1688,7 @@ fn save_change(path: &Path, settings: &Settings, change: u64, written: &parking_
     }
 }
 
-/// `%APPDATA%\Arke\settings.json` (string handling only).
+/// `%APPDATA%\simpledir\settings.json` (string handling only).
 pub(crate) fn default_path() -> Option<PathBuf> {
     crate::paths::settings_file()
 }

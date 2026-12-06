@@ -753,6 +753,11 @@ impl PreviewPane {
     /// Replace the preview and drop the old image from the GPU atlas so memory doesn't grow while
     /// browsing images.
     pub(super) fn set_preview(&mut self, preview: Option<Preview>, cx: &mut Context<Self>) {
+        if self.preview.as_ref().map(|p| &p.path) != preview.as_ref().map(|p| &p.path) {
+            self.look_folder = super::look_folder::LookFolder::default();
+        } else {
+            self.look_folder.cancel_drag();
+        }
         match self.preview.take() {
             Some(Preview {
                 body: PreviewBody::Image { image, .. },
@@ -863,10 +868,13 @@ impl PreviewPane {
                 }
                 PreviewData::Markdown(doc) => PreviewBody::Markdown(Arc::new(doc)),
                 PreviewData::Archive(listing) => PreviewBody::Archive(Arc::new(listing)),
-                PreviewData::Folder { entries, total } => PreviewBody::Folder {
-                    entries: Arc::new(entries),
-                    total,
-                },
+                PreviewData::Folder { entries, total } => {
+                    self.look_folder.retain_visible(&entries);
+                    PreviewBody::Folder {
+                        entries: Arc::new(entries),
+                        total,
+                    }
+                }
                 PreviewData::Document(doc) => PreviewBody::Document(Arc::new(doc)),
                 PreviewData::Workbook(book) => PreviewBody::Workbook(WorkbookView::new(book)),
                 PreviewData::Slides { deck, thumb } => {

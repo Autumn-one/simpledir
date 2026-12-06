@@ -19,7 +19,7 @@ If you have found the cause in the code, say where in the issue; that is often m
 ## Development
 
 ```bash
-cargo arke                     # run
+cargo simpledir                     # run
 cargo nextest run --workspace  # tests (GPUI UI tests run headless)
 cargo lint                     # clippy with -D warnings
 cargo fmt --all
@@ -129,8 +129,8 @@ read-only token; only the final job, which uploads what was built, can write to 
 The publish job reads the repository's `MINISIGN_SECRET_KEY` Actions secret. Use
 `cargo xtask sign-check` to verify that the key matches the public key embedded in the app.
 
-`cargo xtask build <nightly|rc|stable>` packages locally into `dist/` (`arke-<version>.exe` for
-x64 and `arke-<version>-arm64.exe`, each with a `.sha256` used by the updater, release notes and
+`cargo xtask build <nightly|rc|stable>` packages locally into `dist/` (`simpledir-<version>.exe` for
+x64 and `simpledir-<version>-arm64.exe`, each with a `.sha256` used by the updater, release notes and
 `THIRD_PARTY_LICENSES.md`). It first regenerates `THIRD_PARTY_LICENSES.md`, the full license texts
 of everything in the exe, with [cargo-about](https://github.com/EmbarkStudios/cargo-about)
 (`cargo install cargo-about --locked --features cli`; `about.toml` mirrors the `deny.toml`

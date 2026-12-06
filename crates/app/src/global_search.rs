@@ -2,7 +2,7 @@
 //! default).
 //!
 //! - Indexes local fixed drives (no network or removable drives), stored at
-//!   `%LOCALAPPDATA%\Arke\index.bin`.
+//!   `%LOCALAPPDATA%\simpledir\index.bin`.
 //! - The walk runs on a background thread at lowest I/O priority (`THREAD_MODE_BACKGROUND_BEGIN`).
 //! - Core logic is in `arke_core::index_service`; this module handles toggling, status and
 //!   dispatching queries.
@@ -663,7 +663,7 @@ impl GlobalSearch {
         if self.service_busy || crate::paths::is_portable() {
             return;
         }
-        // Single binary: the service is `arke.exe --indexd …` (copied to Program Files on install).
+        // Single binary: the service is `simpledir.exe --indexd …` (copied to Program Files on install).
         let Ok(exe) = std::env::current_exe() else {
             return;
         };
@@ -1040,7 +1040,7 @@ pub(crate) fn distinct_volumes(
     kept
 }
 
-/// `%LOCALAPPDATA%\Arke\index.bin` (string handling only).
+/// `%LOCALAPPDATA%\simpledir\index.bin` (string handling only).
 pub(crate) fn default_cache_path() -> Option<PathBuf> {
     crate::paths::index_cache_file()
 }
@@ -1188,7 +1188,7 @@ mod tests {
                 r"D:\" => r"\Device\HarddiskVolume5",
                 // Same volume as D: under a second letter.
                 r"E:\" => r"\Device\HARDDISKVOLUME5",
-                r"S:\" => r"\??\C:\Users\me\AppData\Local\Temp\Arke Demo",
+                r"S:\" => r"\??\C:\Users\me\AppData\Local\Temp\simpledir Demo",
                 // subst of a subst: still on C:.
                 r"T:\" => r"\??\S:\nested",
                 // subst of a folder on a drive that isn't indexed (skipped in settings).

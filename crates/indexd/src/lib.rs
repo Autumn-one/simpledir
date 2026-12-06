@@ -2,8 +2,8 @@
 //! client).
 //!
 //! The service (journal reading, pipe server, install) also lives here, entered through
-//! [`cli::run`]: release builds run it as `arke.exe --indexd <command>`, and development can use
-//! the standalone `arke-indexd.exe`.
+//! [`cli::run`]: release builds run it as `simpledir.exe --indexd <command>`, and development can use
+//! the standalone `simpledir-indexd.exe`.
 
 #![cfg_attr(
     test,

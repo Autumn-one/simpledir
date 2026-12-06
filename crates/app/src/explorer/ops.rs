@@ -1178,14 +1178,24 @@ impl Explorer {
     }
 
     fn put_on_clipboard(&mut self, cut: bool, cx: &mut Context<Self>) {
-        let targets = self.selected_targets();
+        let preview_targets = self.preview.read(cx).look_targets();
+        let actual_parent = preview_targets.is_some() || self.search.mode;
+        let targets = preview_targets.map_or_else(
+            || self.selected_targets(),
+            |items| {
+                items
+                    .into_iter()
+                    .map(|(path, entry)| (path, Arc::clone(&entry.name)))
+                    .collect()
+            },
+        );
         if targets.is_empty() {
             return;
         }
         // Marked against the folder shown (where the names come from), so items inside expanded
         // tree folders dim too. Search results may come from several folders: the marks are for
         // the first one's, and only its items are marked.
-        let parent = if self.search.mode {
+        let parent = if actual_parent {
             targets[0].0.parent().map(PathBuf::from)
         } else {
             self.current_path().map(PathBuf::from)
@@ -1193,7 +1203,7 @@ impl Explorer {
         .unwrap_or_default();
         let names: HashSet<Arc<str>> = targets
             .iter()
-            .filter(|(path, _)| !self.search.mode || path.parent() == Some(parent.as_path()))
+            .filter(|(path, _)| !actual_parent || path.parent() == Some(parent.as_path()))
             .map(|(_, n)| Arc::clone(n))
             .collect();
         let files = ClipboardFiles {
@@ -1486,6 +1496,14 @@ impl Explorer {
     }
 
     fn delete(&mut self, recycle: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(items) = self.preview.read(cx).look_targets() {
+            if !items.is_empty() {
+                let paths = items.into_iter().map(|(path, _)| path).collect();
+                self.close_quick_look(cx);
+                self.delete_paths(paths, recycle, None, window, cx);
+            }
+            return;
+        }
         let targets = self.selected_targets();
         if targets.is_empty() {
             return;
@@ -1591,7 +1609,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.search.mode {
+        if self.search.mode || self.preview.read(cx).look_folder_active() {
             return;
         }
         let name = self

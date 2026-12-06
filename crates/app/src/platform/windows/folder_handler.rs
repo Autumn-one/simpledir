@@ -1,5 +1,5 @@
 //! Keeps the folder handler registration (`arke_core::folder_handler`) in step with the "Open
-//! folders in Arke" setting, and implements `arke --restore-explorer`.
+//! folders in simpledir" setting, and implements `arke --restore-explorer`.
 //!
 //! The registry and the backup file are reached through traits, so tests drive the whole flow with
 //! in-memory fakes and never touch the real registry.
@@ -13,25 +13,25 @@ use gpui::{App, Entity};
 use super::machine_class;
 use crate::settings::SettingsStore;
 
-/// Whether the shell reaches Arke's folder-open COM class (`folder_com::works`).
+/// Whether the shell reaches simpledir's folder-open COM class (`folder_com::works`).
 pub(crate) type ComCheck = Arc<dyn Fn() -> bool + Send + Sync>;
 
-/// Registers and unregisters Arke as the folder handler.
+/// Registers and unregisters simpledir as the folder handler.
 pub(crate) struct Handler {
     registry: Arc<dyn Registry>,
     backup: Arc<dyn BackupStore>,
     /// The exe the registered commands start.
     exe: PathBuf,
-    /// Decides whether the folder verbs call Arke over COM (#340); without it (an Arke that is not
+    /// Decides whether the folder verbs call simpledir over COM (#340); without it (a simpledir that is not
     /// resident, which doesn't answer COM) the verbs keep the way they are registered.
     com_check: Option<ComCheck>,
     /// Where the machine-wide class's jobs go when the setting changes (#451, #629); only the
-    /// resident Arke has them.
+    /// resident simpledir has them.
     machine_jobs: Option<flume::Sender<machine_class::Job>>,
 }
 
 impl Handler {
-    /// The real thing: this exe, the current user's registry, `%APPDATA%\Arke`'s backup file.
+    /// The real thing: this exe, the current user's registry, `%APPDATA%\simpledir`'s backup file.
     /// `None` when the exe or the settings folder is unknown, or when a test environment asks to
     /// keep the shell alone.
     pub(crate) fn real() -> Option<Self> {
@@ -75,7 +75,7 @@ impl Handler {
         self
     }
 
-    /// Registers the handler. Without a check the verbs keep reaching Arke the way they do now.
+    /// Registers the handler. Without a check the verbs keep reaching simpledir the way they do now.
     /// With one, only the COM class (and its backup entry) goes in first, since the check needs
     /// it; the folder verbs are written once, after the check, straight in the mode it found. So
     /// when COM works they never hold an empty `DelegateExecute` on the way, not even while
@@ -105,8 +105,8 @@ impl Handler {
             log::info!(
                 "folder handler: folder verbs {}",
                 match mode {
-                    VerbMode::Com => "call Arke over COM",
-                    VerbMode::Command => "run the command (COM does not reach Arke)",
+                    VerbMode::Com => "call simpledir over COM",
+                    VerbMode::Command => "run the command (COM does not reach simpledir)",
                 }
             );
         }
@@ -124,8 +124,8 @@ impl Handler {
     /// once COM failed to start an exe that was gone (a copy run from Downloads and deleted), it
     /// keeps answering "Class not registered" even after the value names an exe that is there,
     /// until the key is created anew, and no read tells that apart. One read for the log, a
-    /// delete and a write, on this thread. Arke's class object is registered by then, so a
-    /// request in between still reaches this Arke. Another copy of Arke that registered last
+    /// delete and a write, on this thread. simpledir's class object is registered by then, so a
+    /// request in between still reaches this simpledir. Another copy of simpledir that registered last
     /// gives way to the copy that runs, as `sync` always did: the setting is the same for every
     /// copy of this account (a portable copy never gets here).
     pub(crate) fn repair_com_server(&self) {
@@ -146,7 +146,7 @@ impl Handler {
     }
 
     /// Makes the registry match `wanted`: on registers (or repairs) the handler, Win+E included
-    /// only with `win_e`; off restores the previous values when Arke registered anything.
+    /// only with `win_e`; off restores the previous values when simpledir registered anything.
     pub(crate) fn sync(&self, wanted: bool, win_e: bool) {
         if wanted {
             match self.register(win_e) {
@@ -192,9 +192,9 @@ impl Handler {
     }
 }
 
-/// How the folder verbs reach Arke when COM is not known to: the check failed (DCOM was seen to
+/// How the folder verbs reach simpledir when COM is not known to: the check failed (DCOM was seen to
 /// refuse the per-user class on some per-machine installs under Program Files; see
-/// `folder_com.rs`), or this Arke is not resident and cannot check while the verbs aren't using
+/// `folder_com.rs`), or this simpledir is not resident and cannot check while the verbs aren't using
 /// COM yet. For now they run the command, which takes an empty
 /// `DelegateExecute`: the shape some antivirus programs flag (#540). This is the one place to
 /// change once per-machine installs have been tried on a real machine.
@@ -202,7 +202,7 @@ const fn verbs_without_com() -> VerbMode {
     VerbMode::Command
 }
 
-/// `%APPDATA%\Arke`.
+/// `%APPDATA%\simpledir`.
 fn settings_dir() -> Option<PathBuf> {
     crate::settings::default_path()?
         .parent()
@@ -224,7 +224,7 @@ fn allowed_here(is_set: impl Fn(&str) -> bool) -> bool {
 
 /// Follows the setting for the rest of the run. The registry work happens on its own thread; only
 /// the latest wish counts. At startup with the setting on, the registration is verified and
-/// repaired (an exe that moved, a COM class that starts no Arke), with it off a leftover
+/// repaired (an exe that moved, a COM class that starts no simpledir), with it off a leftover
 /// registration is undone.
 pub(crate) fn follow_setting(store: &Entity<SettingsStore>, handler: Handler, cx: &mut App) {
     let (tx, rx) = flume::unbounded::<(bool, bool)>();
@@ -269,9 +269,9 @@ pub(crate) fn follow_setting(store: &Entity<SettingsStore>, handler: Handler, cx
         .detach();
 }
 
-/// Keeps the registration in step with the setting ([`follow_setting`]) in every Arke that runs,
-/// resident or not (a standalone Arke started through the folder verb keeps it repaired too). Only
-/// the resident Arke answers COM, so only it decides whether the verbs use it.
+/// Keeps the registration in step with the setting ([`follow_setting`]) in every simpledir that runs,
+/// resident or not (a standalone simpledir started through the folder verb keeps it repaired too). Only
+/// the resident simpledir answers COM, so only it decides whether the verbs use it.
 pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool, cx: &mut App) {
     if crate::paths::is_portable() {
         log::info!("portable: no folder handler registration");
@@ -280,7 +280,7 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool,
     let Some(handler) = Handler::real() else {
         return;
     };
-    // Only the resident Arke asks for approval to register the class machine-wide: one prompt
+    // Only the resident simpledir asks for approval to register the class machine-wide: one prompt
     // for one change, whichever window it was made in.
     let handler = if resident {
         let machine = Arc::new(machine_class::SystemMachine::new(handler.exe.clone()));
@@ -301,7 +301,7 @@ pub(crate) fn describe() -> Vec<String> {
         return Vec::new();
     };
     let mut lines = folder_handler::describe(&super::registry::UserRegistry, &exe);
-    // Where this is on, Win+E skips the registration and Arke takes it with a hook (#34).
+    // Where this is on, Win+E skips the registration and simpledir takes it with a hook (#34).
     lines.push(format!(
         "- Windows sends Win+E straight to File Explorer: {}",
         super::e_hook::direct_launch_active()
@@ -331,12 +331,12 @@ pub(crate) enum RestoreError {
 
 /// Makes File Explorer open folders again (the uninstaller's step). Blocking; call from a
 /// background thread or the uninstaller's own process. Nothing to undo when the environment keeps
-/// the shell alone or Arke never registered.
+/// the shell alone or simpledir never registered.
 pub(crate) fn restore_folder_handler() -> Result<(), RestoreError> {
     let Some(handler) = Handler::real() else {
         return Ok(());
     };
-    // What Arke registered machine-wide for this exe goes too (#451, #629): one approval prompt
+    // What simpledir registered machine-wide for this exe goes too (#451, #629): one approval prompt
     // when there is something; declined, it stays, harmless on its own.
     machine_class::remove_for_uninstall(&handler.exe);
     if handler.restore() {
@@ -346,7 +346,7 @@ pub(crate) fn restore_folder_handler() -> Result<(), RestoreError> {
     }
 }
 
-/// Whether folders or Win+E are registered to this exe (and not to another copy of Arke).
+/// Whether folders or Win+E are registered to this exe (and not to another copy of simpledir).
 pub(crate) fn handled_by_this_exe() -> bool {
     Handler::real().is_some_and(|h| folder_handler::handled_by(&*h.registry, &h.exe))
 }
@@ -361,7 +361,7 @@ mod tests {
     const DIR_CMD: &str = r"Software\Classes\Folder\shell\open\command";
     const EXPLORE_CMD: &str = r"Software\Classes\Folder\shell\explore\command";
     const COM_SERVER: &str =
-        r"Software\Classes\CLSID\{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}\LocalServer32";
+        r"Software\Classes\CLSID\{E5192B54-930F-4CC0-BF1E-450515518234}\LocalServer32";
     const STOCK_DELEGATE: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
 
     fn wait_for(cx: &mut TestAppContext, what: &str, done: impl Fn() -> bool) {
@@ -386,7 +386,7 @@ mod tests {
         let backup = Arc::new(MemoryBackup::default());
         reg.put(DIR_CMD, "", r#""D:\Other\fm.exe" "%1""#);
         let before = reg.snapshot();
-        let exe = PathBuf::from(r"C:\Apps\Arke\arke.exe");
+        let exe = PathBuf::from(r"C:\Apps\simpledir\simpledir.exe");
         let store = cx.update(|cx| {
             let store = SettingsStore::global(cx);
             store.update(cx, SettingsStore::mark_loaded);
@@ -414,7 +414,7 @@ mod tests {
         });
         wait_for(cx, "registered", || {
             reg.text(DIR_CMD, "")
-                .is_some_and(|t| t.contains(r"C:\Apps\Arke\arke.exe"))
+                .is_some_and(|t| t.contains(r"C:\Apps\simpledir\simpledir.exe"))
         });
         assert!(backup.load().unwrap().is_some(), "backup saved first");
 
@@ -431,7 +431,7 @@ mod tests {
         );
     }
 
-    /// The resident Arke's check decides whether the folder verbs call it over COM, both ways;
+    /// The resident simpledir's check decides whether the folder verbs call it over COM, both ways;
     /// without a check the verbs stay as they are (#340).
     #[test]
     fn the_com_check_decides_how_the_folder_verbs_reach_arke() {
@@ -444,7 +444,7 @@ mod tests {
             let h = Handler::new(
                 Arc::clone(&reg) as Arc<dyn Registry>,
                 Arc::clone(&backup) as Arc<dyn BackupStore>,
-                PathBuf::from(r"C:\Apps\Arke\arke.exe"),
+                PathBuf::from(r"C:\Apps\simpledir\simpledir.exe"),
             );
             if check {
                 let answer = Arc::clone(&answer);
@@ -455,9 +455,9 @@ mod tests {
         };
         let delegate = || reg.text(DIR_CMD, "DelegateExecute");
         handler(true).sync(true, false);
-        assert_eq!(delegate().as_deref(), Some(folder_handler::ARKE_CLSID));
+        assert_eq!(delegate().as_deref(), Some(folder_handler::SIMPLEDIR_CLSID));
         handler(false).sync(true, false);
-        assert_eq!(delegate().as_deref(), Some(folder_handler::ARKE_CLSID));
+        assert_eq!(delegate().as_deref(), Some(folder_handler::SIMPLEDIR_CLSID));
         reaches.store(false, Ordering::SeqCst);
         handler(true).sync(true, false);
         assert_eq!(delegate().as_deref(), Some(""));
@@ -507,12 +507,12 @@ mod tests {
             .any(|verb| value(state, verb, "delegateexecute") == Some(""))
     }
 
-    /// A folder verb has a command without Arke's class id as its `DelegateExecute`.
+    /// A folder verb has a command without simpledir's class id as its `DelegateExecute`.
     fn command_without_arkes_delegate(state: &[(String, String, String)]) -> bool {
         VERBS.iter().any(|verb| {
             value(state, verb, "").is_some()
                 && value(state, verb, "delegateexecute")
-                    .is_none_or(|id| !id.eq_ignore_ascii_case(folder_handler::ARKE_CLSID))
+                    .is_none_or(|id| !id.eq_ignore_ascii_case(folder_handler::SIMPLEDIR_CLSID))
         })
     }
 
@@ -524,12 +524,12 @@ mod tests {
         })
     }
 
-    /// A folder verb names Arke's class while the class is not registered.
+    /// A folder verb names simpledir's class while the class is not registered.
     fn delegate_to_a_missing_class(state: &[(String, String, String)]) -> bool {
         value(state, COM_SERVER, "").is_none()
             && VERBS.iter().any(|verb| {
                 value(state, verb, "delegateexecute")
-                    .is_some_and(|id| id.eq_ignore_ascii_case(folder_handler::ARKE_CLSID))
+                    .is_some_and(|id| id.eq_ignore_ascii_case(folder_handler::SIMPLEDIR_CLSID))
             })
     }
 
@@ -566,9 +566,9 @@ mod tests {
         }
     }
 
-    /// When the check passes, the folder verbs go straight to Arke's class id: turning the setting
+    /// When the check passes, the folder verbs go straight to simpledir's class id: turning the setting
     /// on, repairing a moved exe and repairing a half-missing registration never leave an empty
-    /// `DelegateExecute` on them, nor a command without Arke's class id next to it; the check runs
+    /// `DelegateExecute` on them, nor a command without simpledir's class id next to it; the check runs
     /// with the class registered and the verbs untouched, and turning off still restores exactly
     /// (#540).
     #[test]
@@ -599,7 +599,7 @@ mod tests {
         let fresh = Handler::new(
             Arc::clone(&rec) as Arc<dyn Registry>,
             Arc::clone(&backup) as Arc<dyn BackupStore>,
-            PathBuf::from(r"C:\Apps\Arke\arke.exe"),
+            PathBuf::from(r"C:\Apps\simpledir\simpledir.exe"),
         )
         .with_com_check({
             let seen = Arc::clone(&rec);
@@ -622,7 +622,7 @@ mod tests {
         for key in [DIR_CMD, EXPLORE_CMD] {
             assert_eq!(
                 rec.reg.text(key, "DelegateExecute").as_deref(),
-                Some(folder_handler::ARKE_CLSID)
+                Some(folder_handler::SIMPLEDIR_CLSID)
             );
         }
         assert!(
@@ -634,19 +634,19 @@ mod tests {
         );
 
         // The exe moved.
-        handler(r"E:\New\arke.exe").sync(true, false);
+        handler(r"E:\New\simpledir.exe").sync(true, false);
         assert!(
             rec.reg
                 .text(DIR_CMD, "")
-                .is_some_and(|t| t.contains(r"E:\New\arke.exe"))
+                .is_some_and(|t| t.contains(r"E:\New\simpledir.exe"))
         );
 
         // Something removed one of the values: the repair goes straight back to COM.
         rec.reg.delete_value(DIR_CMD, "DelegateExecute").unwrap();
-        handler(r"E:\New\arke.exe").sync(true, false);
+        handler(r"E:\New\simpledir.exe").sync(true, false);
         assert_eq!(
             rec.reg.text(DIR_CMD, "DelegateExecute").as_deref(),
-            Some(folder_handler::ARKE_CLSID)
+            Some(folder_handler::SIMPLEDIR_CLSID)
         );
 
         assert!(!rec.states.lock().is_empty(), "writes were recorded");
@@ -654,12 +654,12 @@ mod tests {
         assert_eq!(
             rec.count(command_without_arkes_delegate),
             0,
-            "a command never sits there without Arke's class id: {:?}",
+            "a command never sits there without simpledir's class id: {:?}",
             rec.states.lock()
         );
 
         rec.states.lock().clear();
-        handler(r"E:\New\arke.exe").sync(false, false);
+        handler(r"E:\New\simpledir.exe").sync(false, false);
         assert_eq!(rec.reg.snapshot(), before, "turning off restores exactly");
         assert_eq!(
             rec.count(|state| command_without_a_delegate(state) && state != before.as_slice()),
@@ -684,7 +684,7 @@ mod tests {
         for order in ["0.10.2", "this build", "reversed"] {
             let rec = Arc::new(Recording::default());
             let backup = Arc::new(MemoryBackup::default());
-            let exe = PathBuf::from(r"C:\Apps\Arke\arke.exe");
+            let exe = PathBuf::from(r"C:\Apps\simpledir\simpledir.exe");
             rec.reg.put(DIR_CMD, "DelegateExecute", STOCK_DELEGATE);
             let before = rec.reg.snapshot();
             if order == "0.10.2" {
@@ -700,7 +700,7 @@ mod tests {
             handler.sync(true, true);
             assert_eq!(
                 rec.reg.text(EXPLORE_CMD, "DelegateExecute").as_deref(),
-                Some(folder_handler::ARKE_CLSID),
+                Some(folder_handler::SIMPLEDIR_CLSID),
                 "{order}"
             );
             if order == "reversed" {
@@ -731,7 +731,7 @@ mod tests {
     fn starting_with_the_setting_on_repairs_a_moved_exe(cx: &mut TestAppContext) {
         let reg = Arc::new(MemoryRegistry::default());
         let backup = Arc::new(MemoryBackup::default());
-        folder_handler::apply(&*reg, &*backup, Path::new(r"C:\Old\arke.exe")).unwrap();
+        folder_handler::apply(&*reg, &*backup, Path::new(r"C:\Old\simpledir.exe")).unwrap();
         cx.update(|cx| {
             let store = SettingsStore::global(cx);
             store.update(cx, |s, cx| {
@@ -743,14 +743,14 @@ mod tests {
                 Handler::new(
                     Arc::clone(&reg) as Arc<dyn Registry>,
                     Arc::clone(&backup) as Arc<dyn BackupStore>,
-                    PathBuf::from(r"E:\New\arke.exe"),
+                    PathBuf::from(r"E:\New\simpledir.exe"),
                 ),
                 cx,
             );
         });
         wait_for(cx, "repaired", || {
             reg.text(DIR_CMD, "")
-                .is_some_and(|t| t.contains(r"E:\New\arke.exe"))
+                .is_some_and(|t| t.contains(r"E:\New\simpledir.exe"))
         });
     }
 
@@ -774,7 +774,7 @@ mod tests {
                 Handler::new(
                     Arc::clone(&reg) as Arc<dyn Registry>,
                     Arc::clone(&backup) as Arc<dyn BackupStore>,
-                    PathBuf::from(r"C:\Apps\Arke\arke.exe"),
+                    PathBuf::from(r"C:\Apps\simpledir\simpledir.exe"),
                 )
                 .with_machine_jobs(jobs),
                 cx,
@@ -811,36 +811,36 @@ mod tests {
     }
 
     /// At startup the COM class is written anew for this exe whatever it held: this exe (COM may
-    /// still remember an exe that was gone), an exe that is gone, a value Arke doesn't write, or
+    /// still remember an exe that was gone), an exe that is gone, a value simpledir doesn't write, or
     /// another copy that is still there (#750, #793).
     #[test]
     fn the_com_class_is_written_anew_at_startup() {
         let reg = Arc::new(MemoryRegistry::default());
         let backup = Arc::new(MemoryBackup::default());
-        let exe = PathBuf::from(r"C:\Apps\Arke\arke.exe");
+        let exe = PathBuf::from(r"C:\Apps\simpledir\simpledir.exe");
         folder_handler::apply(&*reg, &*backup, &exe).unwrap();
         let handler = Handler::new(
             Arc::clone(&reg) as Arc<dyn Registry>,
             Arc::clone(&backup) as Arc<dyn BackupStore>,
             exe,
         );
-        let ours = r#""C:\Apps\Arke\arke.exe""#;
+        let ours = r#""C:\Apps\simpledir\simpledir.exe""#;
         let writes = reg.writes();
         handler.repair_com_server();
         assert_eq!(reg.writes(), writes + 1, "this exe: written anew");
         assert_eq!(reg.text(COM_SERVER, "").as_deref(), Some(ours), "this exe");
 
         let tmp = tempfile::tempdir().unwrap();
-        let gone = tmp.path().join("moved").join("arke.exe");
+        let gone = tmp.path().join("moved").join("simpledir.exe");
         reg.put(COM_SERVER, "", &format!(r#""{}""#, gone.display()));
         handler.repair_com_server();
         assert_eq!(reg.text(COM_SERVER, "").as_deref(), Some(ours), "gone exe");
 
-        reg.put(COM_SERVER, "", r"C:\Apps\Arke\arke.exe");
+        reg.put(COM_SERVER, "", r"C:\Apps\simpledir\simpledir.exe");
         handler.repair_com_server();
         assert_eq!(reg.text(COM_SERVER, "").as_deref(), Some(ours), "unquoted");
 
-        let other = tmp.path().join("arke.exe");
+        let other = tmp.path().join("simpledir.exe");
         std::fs::write(&other, b"x").unwrap();
         let theirs = format!(r#""{}""#, other.display());
         reg.put(COM_SERVER, "", &theirs);
@@ -856,7 +856,7 @@ mod tests {
     fn starting_with_the_setting_off_undoes_a_leftover_registration(cx: &mut TestAppContext) {
         let reg = Arc::new(MemoryRegistry::default());
         let backup = Arc::new(MemoryBackup::default());
-        folder_handler::apply(&*reg, &*backup, Path::new(r"C:\Old\arke.exe")).unwrap();
+        folder_handler::apply(&*reg, &*backup, Path::new(r"C:\Old\simpledir.exe")).unwrap();
         cx.update(|cx| {
             let store = SettingsStore::global(cx);
             store.update(cx, SettingsStore::mark_loaded);
@@ -865,7 +865,7 @@ mod tests {
                 Handler::new(
                     Arc::clone(&reg) as Arc<dyn Registry>,
                     Arc::clone(&backup) as Arc<dyn BackupStore>,
-                    PathBuf::from(r"C:\Old\arke.exe"),
+                    PathBuf::from(r"C:\Old\simpledir.exe"),
                 ),
                 cx,
             );

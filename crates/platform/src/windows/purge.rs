@@ -524,7 +524,7 @@ mod tests {
     }
 
     /// Timing for #9, not a check. Run with
-    /// `cargo test -p arke-app --bin arke purge_timing -- --ignored --nocapture`.
+    /// `cargo test -p arke-app --bin simpledir purge_timing -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark: writes 20,000 files to %TEMP%"]
     #[expect(

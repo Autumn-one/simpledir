@@ -19,7 +19,7 @@
 //! - Archives: list the contents without extracting (zip reads only the central directory, tar
 //!   stops at a limit).
 //! - Folders: list the contents (in column view the third column is the next level; clicking enters
-//!   and selects).
+//!   and selects). Quick Look has its own selection for the folder's contents.
 //! - Office Open XML (`explorer/preview/office.rs`): Word text with basic structure, Excel sheets as a grid
 //!   (Quick Look switches sheets), PowerPoint's embedded thumbnail and every slide's text in the
 //!   pane, slide text cards in Quick Look (page keys turn slides). Parsed by Arke itself; no
@@ -60,6 +60,7 @@ use super::{AppEvent, Explorer, kind_icon, spawn_thread};
 use office::{SlidesView, WorkbookView};
 
 mod load;
+mod look_folder;
 mod office;
 mod pane;
 mod pdf_pane;
@@ -476,6 +477,10 @@ impl Explorer {
                 }
             }
             PreviewEvent::OpenWith(path) => self.choose_app(path.clone(), window),
+            PreviewEvent::OpenLookFiles(paths) => {
+                self.close_quick_look(cx);
+                self.open_files(paths.clone(), cx);
+            }
             PreviewEvent::CopyPath { path, is_dir } => {
                 self.copy_paths(&[(path.clone(), *is_dir)]);
             }

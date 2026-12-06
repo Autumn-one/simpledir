@@ -1,5 +1,5 @@
 //! The Windows context menu ("More options") is read and invoked in a separate
-//! process, `arke.exe --shell-host`.
+//! process, `simpledir.exe --shell-host`.
 //!
 //! Arke never loads third-party shell extensions in its own process, so a crashing or
 //! hung extension can't take it down. Reading the menu always loads them, hence:
@@ -23,7 +23,7 @@
 //!   exits once its windows have been closed for a while. A spare takes its place at once.
 //! - The spare starts a moment after the first menu read and warms up at low priority (EcoQoS, low
 //!   memory priority) with the menus of the kinds of items last right-clicked ([`Learned`]), so
-//!   their extensions are loaded before it takes over: warmed with arke.exe's menu only, its first
+//!   their extensions are loaded before it takes over: warmed with simpledir.exe's menu only, its first
 //!   menu took 2.5 to 9.4 s on a developer's PC (#726). It then gives its memory back to Windows
 //!   until it takes over:
 //!   about 0 MB in use instead of about 10 MB, and its first read is only a few ms slower than a
@@ -64,7 +64,7 @@ use crate::shell::MenuHandler;
 use crate::shell::WindowRef;
 use crate::shell::{ShellError, ShellMenu, ShellMenuEntry};
 
-/// Starts arke.exe as a menu host only: no window, no tray, no settings.
+/// Starts simpledir.exe as a menu host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--shell-host";
 /// Second argument of a spare host, one waiting to take over.
 const SPARE_ARG: &str = "--spare";
@@ -81,7 +81,7 @@ const STUCK_REPLY: u64 = u64::MAX;
 const STUCK_AFTER: Duration = Duration::from_secs(5);
 /// How long a new host waits to be told what to warm up with ([`HostRequest::Warm`], sent to a
 /// spare as it starts) or to be asked for a menu (a host started for one), before it warms up with
-/// arke.exe's menu.
+/// simpledir.exe's menu.
 const WARM_WAIT: Duration = Duration::from_millis(300);
 /// A retired host exits after its windows have been closed this long; some extensions
 /// keep working after the command returns.
@@ -217,7 +217,7 @@ struct HostReply {
 
 // ───────────────────────── Host side ─────────────────────────
 
-/// Entry point of `arke.exe --shell-host`. Serves requests from stdin until Arke closes it.
+/// Entry point of `simpledir.exe --shell-host`. Serves requests from stdin until Arke closes it.
 pub(crate) fn run() {
     if std::env::args_os().nth(2).is_some_and(|a| a == SPARE_ARG) {
         spare::begin();
@@ -575,7 +575,7 @@ fn warm_and_say_so(
 /// Warms a new host up before it is asked anything, at the priority it was started with: reads
 /// menus once so their extensions are loaded, and "Send to" builds its list. A spare is told
 /// which menus ([`HostRequest::Warm`]: the kinds of items last right-clicked, #726); otherwise,
-/// and when it is told none, it reads arke.exe's. A host started for a menu is asked for it at
+/// and when it is told none, it reads simpledir.exe's. A host started for a menu is asked for it at
 /// once and doesn't warm up: that menu loads what it needs. A request that comes in meanwhile
 /// stops the warm-up between two reads; the one that came first is returned, to serve first.
 fn warm_up(rx: &flume::Receiver<HostRequest>) -> Option<HostRequest> {

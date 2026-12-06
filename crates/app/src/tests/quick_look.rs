@@ -1,8 +1,8 @@
-//! GPUI tests for Quick Look's wheel and zoom.
+//! GPUI tests for Quick Look's selection, wheel and zoom.
 
 use super::*;
 use crate::explorer::PreviewBody;
-use gpui::{Modifiers, ScrollDelta, ScrollEvent, point, px};
+use gpui::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, point, px};
 
 fn previewed(v: &Explorer, cx: &App) -> bool {
     v.preview
@@ -61,6 +61,182 @@ fn ctrl() -> Modifiers {
         control: true,
         ..Modifiers::default()
     }
+}
+
+fn folder_preview(
+    cx: &mut TestAppContext,
+    shell: Arc<FakeShell>,
+    count: usize,
+) -> (Entity<Explorer>, &mut VisualTestContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\q", vec![dir("sub"), file("outside.txt", 1)]);
+    fs.insert_dir(
+        r"C:\q\sub",
+        (0..count)
+            .map(|i| file(&format!("{i:02}.txt"), 1))
+            .collect(),
+    );
+    let (view, cx) = setup(cx, fs, shell, r"C:\q");
+    wait_until(cx, &view, "load", loaded(r"C:\q"));
+    cx.simulate_resize(gpui::size(px(1000.), px(680.)));
+    cx.simulate_keystrokes("down space");
+    wait_until_app(cx, &view, "folder preview", |v, cx| {
+        matches!(
+            v.preview.read(cx).shown().map(|p| &p.body),
+            Some(PreviewBody::Folder { .. })
+        )
+    });
+    cx.run_until_parked();
+    (view, cx)
+}
+
+fn look_names(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.update(cx, |v, cx| {
+        v.preview
+            .read(cx)
+            .look_targets()
+            .expect("folder Quick Look")
+            .into_iter()
+            .map(|(_, entry)| entry.name.to_string())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn quick_look_folder_click_ranges_and_copy_stay_inside_the_preview(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = folder_preview(cx, Arc::clone(&shell), 5);
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::none()
+    };
+    click_drawn_with(cx, "ql-folder-row-0", Modifiers::none());
+    assert_eq!(look_names(&view, cx), ["00.txt"]);
+    click_drawn_with(cx, "ql-folder-row-3", ctrl());
+    assert_eq!(look_names(&view, cx), ["00.txt", "03.txt"]);
+    click_drawn_with(cx, "ql-folder-row-0", ctrl());
+    assert_eq!(look_names(&view, cx), ["03.txt"]);
+    click_drawn_with(cx, "ql-folder-row-2", shift);
+    assert_eq!(look_names(&view, cx), ["00.txt", "01.txt", "02.txt"]);
+    click_drawn_with(cx, "ql-folder-row-3", ctrl());
+    click_drawn_with(
+        cx,
+        "ql-folder-row-4",
+        Modifiers {
+            control: true,
+            ..shift
+        },
+    );
+    assert_eq!(
+        look_names(&view, cx),
+        ["00.txt", "01.txt", "02.txt", "03.txt", "04.txt"]
+    );
+
+    click_drawn_with(cx, "ql-folder-row-4", Modifiers::none());
+    click_drawn_with(cx, "ql-folder-row-3", shift);
+    cx.simulate_keystrokes("ctrl-c");
+    wait_shell_in(cx, "preview files copied", || {
+        shell.clipboard.lock().is_some()
+    });
+    let clipboard = shell.clipboard.lock().clone().expect("file clipboard").0;
+    assert!(!clipboard.cut);
+    assert_eq!(
+        clipboard.paths,
+        [
+            PathBuf::from(r"C:\q\sub\03.txt"),
+            PathBuf::from(r"C:\q\sub\04.txt")
+        ]
+    );
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(look_names(&view, cx).len(), 5);
+    cx.simulate_keystrokes("escape space");
+    wait_until_app(cx, &view, "folder preview reopened", |v, cx| {
+        matches!(
+            v.preview.read(cx).shown().map(|p| &p.body),
+            Some(PreviewBody::Folder { .. })
+        )
+    });
+    assert!(look_names(&view, cx).is_empty());
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["sub"]);
+    click_drawn_with(cx, "ql-folder-row-2", Modifiers::none());
+    click_drawn(cx, "ql-open");
+    wait_shell_in(cx, "preview child opened", || {
+        !shell.opened.lock().is_empty()
+    });
+    assert_eq!(*shell.opened.lock(), [PathBuf::from(r"C:\q\sub\02.txt")]);
+}
+
+#[gpui::test]
+fn quick_look_folder_marquee_crosses_rows_and_can_add_to_the_selection(cx: &mut TestAppContext) {
+    let (view, cx) = folder_preview(cx, Arc::new(FakeShell::default()), 40);
+    let row = |cx: &mut VisualTestContext, id| cx.debug_bounds(id).expect("row").center();
+    let left = cx.debug_bounds("ql-folder").expect("list").left() + px(2.);
+    let down = |cx: &mut VisualTestContext, at, modifiers| {
+        cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+        cx.run_until_parked();
+    };
+    let drag = |cx: &mut VisualTestContext, to, modifiers| {
+        cx.simulate_mouse_move(to, Some(MouseButton::Left), modifiers);
+        cx.run_until_parked();
+    };
+    let from = point(left, row(cx, "ql-folder-row-1").y);
+    let to = row(cx, "ql-folder-row-3");
+    down(cx, from, Modifiers::none());
+    drag(cx, to, Modifiers::none());
+    assert_eq!(look_names(&view, cx), ["01.txt", "02.txt", "03.txt"]);
+    let to = row(cx, "ql-folder-row-2");
+    drag(cx, to, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    assert_eq!(look_names(&view, cx), ["01.txt", "02.txt"]);
+
+    let from = point(left, row(cx, "ql-folder-row-4").y);
+    let to = row(cx, "ql-folder-row-3");
+    down(cx, from, ctrl());
+    drag(cx, to, ctrl());
+    cx.simulate_mouse_up(to, MouseButton::Left, ctrl());
+    assert_eq!(
+        look_names(&view, cx),
+        ["01.txt", "02.txt", "03.txt", "04.txt"]
+    );
+    cx.simulate_click(point(left, from.y), Modifiers::none());
+    assert!(look_names(&view, cx).is_empty());
+
+    let list = cx.debug_bounds("ql-folder").expect("list");
+    let from = point(left, row(cx, "ql-folder-row-1").y);
+    let to = point(list.center().x, list.bottom() + px(30.));
+    down(cx, from, Modifiers::none());
+    drag(cx, to, Modifiers::none());
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    let offset = view.update(cx, |v, cx| {
+        v.preview.read(cx).previewer.look_scroll.offset()
+    });
+    assert!(offset.y < px(0.), "dragging past the edge should scroll");
+    let selected = look_names(&view, cx);
+    assert_eq!(selected.first().map(String::as_str), Some("01.txt"));
+    assert!(selected.len() > 5);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["sub"]);
+}
+
+#[gpui::test]
+fn quick_look_folder_delete_only_targets_selected_children(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = folder_preview(cx, Arc::clone(&shell), 2);
+    cx.simulate_keystrokes("delete");
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+    assert!(shell.ops().is_empty());
+
+    click_drawn_with(cx, "ql-folder-row-1", Modifiers::none());
+    cx.simulate_keystrokes("delete");
+    wait_until(cx, &view, "preview child recycled", |_| {
+        !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Delete {
+            paths: vec![PathBuf::from(r"C:\q\sub\01.txt")],
+            recycle: true,
+        }]
+    );
 }
 
 /// The wheel over a text file scrolls it, and only it: the list behind stays put.

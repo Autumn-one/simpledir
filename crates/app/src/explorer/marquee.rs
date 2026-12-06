@@ -13,7 +13,8 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, Context, DispatchPhase, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, UniformListScrollHandle, canvas, div, point, prelude::*, px,
+    MouseUpEvent, Pixels, Point, ScrollHandle, Size, UniformListScrollHandle, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::{Explorer, ViewMode};
@@ -28,9 +29,73 @@ pub(crate) struct Marquee {
     /// Current cursor (window coordinates)
     current: Point<Pixels>,
     /// Selection before the drag (kept with Ctrl)
-    base: Vec<Arc<str>>,
+    pub(super) base: Vec<Arc<str>>,
     /// Past the threshold: only then draw the box and change the selection
     dragging: bool,
+}
+
+impl Marquee {
+    pub(super) fn new(position: Point<Pixels>, offset: Point<Pixels>, base: Vec<Arc<str>>) -> Self {
+        Self {
+            start: position - offset,
+            current: position,
+            base,
+            dragging: false,
+        }
+    }
+
+    pub(super) fn move_to(
+        &mut self,
+        position: Point<Pixels>,
+        offset: Point<Pixels>,
+        threshold: Size<Pixels>,
+    ) -> bool {
+        self.current = position;
+        let moved = (position - (self.start + offset)).map(|v| v.abs());
+        self.dragging |= moved.x >= threshold.width || moved.y >= threshold.height;
+        self.dragging
+    }
+
+    /// Bounds in unscrolled coordinates, before subtracting the list's origin.
+    pub(super) fn area(&self, offset: Point<Pixels>) -> Bounds<Pixels> {
+        let end = self.current - offset;
+        Bounds::from_corners(self.start.min(&end), self.start.max(&end))
+    }
+
+    pub(super) fn scroll_at_edge(
+        handle: &ScrollHandle,
+        position: Point<Pixels>,
+        view: Bounds<Pixels>,
+    ) {
+        let over = position.y - position.y.clamp(view.top(), view.bottom());
+        if over != px(0.) {
+            let offset = handle.offset();
+            let y = (offset.y - over * EDGE_SCROLL).clamp(-handle.max_offset().y, px(0.));
+            handle.set_offset(point(offset.x, y));
+        }
+    }
+
+    pub(super) fn render_box(
+        &self,
+        offset: Point<Pixels>,
+        origin: Point<Pixels>,
+    ) -> Option<AnyElement> {
+        self.dragging.then(|| {
+            let area = self.area(offset);
+            let position = area.origin + offset - origin;
+            div()
+                .absolute()
+                .left(position.x)
+                .top(position.y)
+                .w(area.size.width)
+                .h(area.size.height)
+                .rounded(theme::r_4())
+                .bg(theme::signal_wash())
+                .border_1()
+                .border_color(theme::signal_line())
+                .into_any_element()
+        })
+    }
 }
 
 /// Visible list bounds (for marquee and auto-scroll)
@@ -72,12 +137,7 @@ impl Explorer {
             self.selection.names().cloned().collect()
         };
         let offset = self.scroll_offset();
-        self.marquee = Some(Marquee {
-            start: event.position - offset,
-            current: event.position,
-            base,
-            dragging: false,
-        });
+        self.marquee = Some(Marquee::new(event.position, offset, base));
         cx.notify();
     }
 
@@ -89,26 +149,10 @@ impl Explorer {
         let Some(marquee) = self.marquee.as_mut() else {
             return;
         };
-        marquee.current = position;
-        let moved = (position - (marquee.start + offset)).map(|v| v.abs());
-        let threshold = cx.drag_threshold();
-        if !marquee.dragging && moved.x < threshold.width && moved.y < threshold.height {
+        if !marquee.move_to(position, offset, cx.drag_threshold()) {
             return;
         }
-        marquee.dragging = true;
-        // Dragged outside the list: scroll that way.
-        let over = if position.y > view.bottom() {
-            position.y - view.bottom()
-        } else if position.y < view.top() {
-            position.y - view.top()
-        } else {
-            px(0.)
-        };
-        if over != px(0.) {
-            let max = handle.max_offset().y;
-            let y = (offset.y - over * EDGE_SCROLL).min(px(0.)).max(-max);
-            handle.set_offset(point(offset.x, y));
-        }
+        Marquee::scroll_at_edge(&handle, position, view);
         self.apply_marquee();
         cx.notify();
     }
@@ -124,16 +168,8 @@ impl Explorer {
         let Some(marquee) = &self.marquee else {
             return;
         };
-        let offset = self.scroll_offset();
-        let bounds = self.list_bounds.get();
-        // Convert to list content coordinates (origin at the list's top-left when scrolled to top).
-        let to_content = |p: Point<Pixels>| p - bounds.origin;
-        let a = to_content(marquee.start + offset) - offset;
-        let b = to_content(marquee.current) - offset;
-        let area = Bounds::from_corners(
-            point(a.x.min(b.x), a.y.min(b.y)),
-            point(a.x.max(b.x), a.y.max(b.y)),
-        );
+        let mut area = marquee.area(self.scroll_offset());
+        area.origin -= self.list_bounds.get().origin;
         let base = marquee.base.clone();
         if self.search.mode {
             self.apply_search_marquee(area, base);
@@ -305,25 +341,8 @@ impl Explorer {
         .size_full()
         .into_any_element();
         let mut out = vec![capture];
-        if let Some(marquee) = self.marquee.as_ref().filter(|m| m.dragging) {
-            let origin = self.list_bounds.get().origin;
-            let start = marquee.start + self.scroll_offset() - origin;
-            let end = marquee.current - origin;
-            let (x0, y0) = (start.x.min(end.x), start.y.min(end.y));
-            let (w, h) = ((start.x - end.x).abs(), (start.y - end.y).abs());
-            out.push(
-                div()
-                    .absolute()
-                    .left(x0)
-                    .top(y0)
-                    .w(w)
-                    .h(h)
-                    .rounded(theme::r_4())
-                    .bg(theme::signal_wash())
-                    .border_1()
-                    .border_color(theme::signal_line())
-                    .into_any_element(),
-            );
+        if let Some(marquee) = &self.marquee {
+            out.extend(marquee.render_box(self.scroll_offset(), self.list_bounds.get().origin));
         }
         out
     }

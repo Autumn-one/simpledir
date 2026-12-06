@@ -371,6 +371,9 @@ impl Explorer {
     }
 
     pub(super) fn select_all(&mut self, _: &SelectAll, _: &mut Window, cx: &mut Context<Self>) {
+        if self.quick_look.open && self.preview.update(cx, |p, cx| p.look_select_all(cx)) {
+            return;
+        }
         if self.search.mode {
             self.search_select_all();
             cx.notify();
@@ -426,6 +429,9 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.quick_look.open && self.preview.update(cx, |p, cx| p.look_open_selection(cx)) {
+            return;
+        }
         // "Similar results" isn't an item: Enter opens or closes them.
         if self.search.mode && self.similar_focused() {
             self.toggle_similar(cx);

@@ -1,5 +1,5 @@
 //! What other programs ask Arke to show: folders taken over from File Explorer, a second
-//! `arke.exe`, "Show in folder", the global hotkey and `--search`.
+//! `simpledir.exe`, "Show in folder", the global hotkey and `--search`.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -334,7 +334,7 @@ fn fresh_tab(start: settings::StartLocation, last: Option<PathBuf>, home: PathBu
     }
 }
 
-/// A request from another `arke.exe` (or the shell through it) to open something.
+/// A request from another `simpledir.exe` (or the shell through it) to open something.
 pub(crate) fn handle_open(
     cx: &mut App,
     services: &Services,
@@ -364,7 +364,7 @@ pub(crate) fn handle_open(
     }
 }
 
-/// `arke.exe --search <text>` reaching the resident Arke: a window of its own that searches the
+/// `simpledir.exe --search <text>` reaching the resident Arke: a window of its own that searches the
 /// whole computer, brought to the front.
 pub(crate) fn handle_search(
     cx: &mut App,

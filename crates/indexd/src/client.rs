@@ -601,6 +601,9 @@ mod version_tests {
             version.chars().next().is_some_and(|c| c.is_ascii_digit()),
             "{version}"
         );
-        assert_eq!(product_version(Path::new(r"C:\no\such\arke.exe")), None);
+        assert_eq!(
+            product_version(Path::new(r"C:\no\such\simpledir.exe")),
+            None
+        );
     }
 }

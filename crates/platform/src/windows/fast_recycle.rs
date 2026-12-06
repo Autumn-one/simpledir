@@ -1110,7 +1110,7 @@ fn decode(bytes: &[u8]) -> Option<Record> {
 ///
 /// On a version not seen before, the first item moved to a bin is checked: Windows' item count
 /// for that drive (`SHQueryRecycleBinW`, which lists the whole bin, so it is slow on a big one)
-/// must go up. The version is then noted in `%LOCALAPPDATA%\Arke\bin-usage\counted.txt` and never
+/// must go up. The version is then noted in `%LOCALAPPDATA%\simpledir\bin-usage\counted.txt` and never
 /// checked again. If Windows didn't count it, the item is put back and every later one goes to
 /// the engine until Arke restarts; that isn't noted, since it may have been a one-off (the bin
 /// emptied at the same moment). A bin that was empty proves nothing that way (the shell may not
@@ -2440,7 +2440,7 @@ mod tests {
     }
 
     /// Timing against the engine on the same kind of folder. Run with
-    /// `cargo test -p arke-app --bin arke fast_recycle_timing -- --ignored --nocapture`.
+    /// `cargo test -p arke-app --bin simpledir fast_recycle_timing -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark: writes 20,000 files to %TEMP% and uses the Recycle Bin"]
     #[expect(
@@ -2530,7 +2530,7 @@ mod tests {
     }
 
     /// Timing for 20,000 loose files in one delete. Run with
-    /// `cargo test -p arke-app --bin arke loose_files_timing -- --ignored --nocapture`.
+    /// `cargo test -p arke-app --bin simpledir loose_files_timing -- --ignored --nocapture`.
     #[test]
     #[ignore = "benchmark: writes 20,000 files to %TEMP% and uses the Recycle Bin"]
     #[expect(

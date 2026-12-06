@@ -66,7 +66,7 @@ pub(crate) fn start_resident_service(
 ) {
     let (tx, rx) = flume::unbounded::<(Request, Instant, flume::Sender<bool>)>();
     instance::serve(listener, move |request| {
-        // `arke.exe --api`: answered here, from the snapshot, without waiting for the UI thread.
+        // `simpledir.exe --api`: answered here, from the snapshot, without waiting for the UI thread.
         if let Request::Api(json) = &request {
             return instance::Reply::Data(api::serve(
                 json.as_bytes(),

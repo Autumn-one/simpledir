@@ -447,7 +447,11 @@ impl PreviewPane {
                     .child(open_button(
                         "ql-open",
                         false,
-                        cx.listener(|this, _: &ClickEvent, _, cx| this.look_open(cx)),
+                        cx.listener(|this, _: &ClickEvent, _, cx| {
+                            if !this.look_open_selection(cx) {
+                                this.look_open(cx);
+                            }
+                        }),
                     ))
                     .when(!is_dir, |d| {
                         d.child(super::super::view::buttons::ghost_button_keyed(
@@ -505,6 +509,10 @@ impl PreviewPane {
         match &preview.body {
             PreviewBody::Folder { total, .. } => {
                 parts.push(tn!("info.items", *total).into_owned());
+                let selected = self.look_folder.count();
+                if selected > 0 {
+                    parts.push(tn!("preview.selected", selected).into_owned());
+                }
             }
             PreviewBody::Archive(listing) => parts.push(archive_summary(listing)),
             _ if entry.is_dir_like() => {}
@@ -857,19 +865,18 @@ impl PreviewPane {
                     .child(media_placeholder(*since, &preview.path, &preview.entry))
                     .into_any_element();
             }
-            PreviewBody::Loading(_) | PreviewBody::Folder { .. } | PreviewBody::Archive(_) => {
+            PreviewBody::Folder { entries, total } => {
+                return div()
+                    .size_full()
+                    .p(theme::s_8())
+                    .child(self.look_folder_list(entries, *total, cx))
+                    .into_any_element();
+            }
+            PreviewBody::Loading(_) | PreviewBody::Archive(_) => {
                 let body = match &preview.body {
                     PreviewBody::Archive(listing) => {
                         Self::archive_list_at(listing, Some(zoom), &self.previewer.look_scroll)
                     }
-                    PreviewBody::Folder { entries, total } => Self::folder_list_at(
-                        &preview.path,
-                        entries,
-                        *total,
-                        Some(zoom),
-                        &self.previewer.look_scroll,
-                        None,
-                    ),
                     _ => Self::preview_body(
                         preview,
                         &self.previewer.look_scroll,

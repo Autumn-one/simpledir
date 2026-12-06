@@ -402,7 +402,17 @@ impl Explorer {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let targets = self.menu_targets();
+        let targets = if let Some(items) = self.preview.read(cx).look_targets() {
+            if items.is_empty() {
+                return;
+            }
+            items
+                .into_iter()
+                .map(|(path, entry)| (path, entry.is_dir_like()))
+                .collect()
+        } else {
+            self.menu_targets()
+        };
         self.copy_paths(&targets);
         cx.notify();
     }

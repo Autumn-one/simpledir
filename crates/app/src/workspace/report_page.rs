@@ -101,7 +101,7 @@ fn environment() -> String {
     let windows = crate::platform::sys::windows_version()
         .map_or_else(String::new, |(a, b, c)| format!("{a}.{b} (build {c})"));
     format!(
-        "- Arke: {}\n- Windows: {windows}\n- Locale: {}\n",
+        "- simpledir: {}\n- Windows: {windows}\n- Locale: {}\n",
         build_info::describe(),
         &*rust_i18n::locale()
     )
@@ -147,11 +147,11 @@ fn settings_summary(s: &Settings) -> String {
     )
 }
 
-/// "Open folders in Arke" and Win+E: the settings, and who the registry says handles folders and
+/// "Open folders in simpledir" and Win+E: the settings, and who the registry says handles folders and
 /// Win+E now (read only). `with_registry` is false on the UI thread (the issue URL).
 fn shell_integration(s: &Settings, with_registry: bool) -> String {
     let mut out = format!(
-        "- open folders in Arke {}, Win+E too {}, single window {}\n",
+        "- open folders in simpledir {}, Win+E too {}, single window {}\n",
         s.open_folders_in_arke, s.win_e_opens_arke, s.single_window
     );
     if with_registry {
@@ -367,7 +367,7 @@ impl Workspace {
         .detach();
     }
 
-    /// Saves a timestamped report `.txt` to Downloads and selects it in the file list (in Arke,
+    /// Saves a timestamped report `.txt` to Downloads and selects it in the file list (in simpledir,
     /// not File Explorer).
     fn save_report(&mut self, cx: &mut Context<Self>) {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
@@ -672,7 +672,7 @@ mod tests {
             .map(|i| format!("[2026-11-16T00:00:00Z INFO  arke] line number {i} with some words"))
             .collect();
         let report = format!(
-            "## Environment\n\n- Arke: x\n\n## {}\n\n```\n{}\n```\n",
+            "## Environment\n\n- simpledir: x\n\n## {}\n\n```\n{}\n```\n",
             t!("report.log"),
             lines.join("\n")
         );

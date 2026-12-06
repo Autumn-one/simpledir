@@ -1,5 +1,5 @@
-//! Saved passwords: Windows Credential Manager, generic credential `Arke:<host>`, written only
-//! when the user ticks "Remember". Never in settings or any file of Arke's.
+//! Saved passwords: Windows Credential Manager, generic credential `simpledir:<host>`, written only
+//! when the user ticks "Remember". Never in settings or any file of simpledir's.
 
 use arke_core::remote::RemoteUrl;
 #[cfg(windows)]
@@ -28,21 +28,21 @@ impl SecretStore for NoSecrets {
 
 /// Credential Manager target name.
 pub fn target_name(url: &RemoteUrl) -> String {
-    format!("Arke:{}", url.host)
+    format!("{TARGET_PREFIX}{}", url.host)
 }
 
-/// Prefix of every target name Arke writes (`Arke:<host>`).
-pub const TARGET_PREFIX: &str = "Arke:";
+/// Prefix of every target name simpledir writes (`simpledir:<host>`).
+pub const TARGET_PREFIX: &str = "simpledir:";
 
-/// Whether a Credential Manager target name is one of Arke's (case as Windows compares them).
+/// Whether a Credential Manager target name is one of simpledir's (case as Windows compares them).
 #[must_use]
-pub fn is_arke_target(name: &str) -> bool {
+pub fn is_simpledir_target(name: &str) -> bool {
     name.get(..TARGET_PREFIX.len())
         .is_some_and(|p| p.eq_ignore_ascii_case(TARGET_PREFIX))
         && name.len() > TARGET_PREFIX.len()
 }
 
-/// Deletes every saved Arke password (uninstall). Returns how many were removed.
+/// Deletes every saved simpledir password (uninstall). Returns how many were removed.
 ///
 /// # Errors
 /// Listing the saved credentials failed (other than there being none).
@@ -82,7 +82,7 @@ pub fn forget_all() -> windows::core::Result<usize> {
         // SAFETY: TargetName is a NUL-terminated string inside the list, valid until CredFree.
         let name = unsafe { cred.TargetName.to_string() };
         if let Ok(name) = name
-            && is_arke_target(&name)
+            && is_simpledir_target(&name)
         {
             targets.push(name);
         }
@@ -221,7 +221,7 @@ impl SecretStore for CredentialManager {
 
 #[cfg(test)]
 mod tests {
-    use super::is_arke_target;
+    use super::is_simpledir_target;
 
     #[cfg(windows)]
     #[test]
@@ -240,12 +240,13 @@ mod tests {
     }
 
     #[test]
-    fn only_arke_targets_are_forgotten() {
-        assert!(is_arke_target("Arke:nas.local"));
-        assert!(is_arke_target("arke:files.example.com"));
-        assert!(!is_arke_target("Arke:"));
-        assert!(!is_arke_target("Arkey:host"));
-        assert!(!is_arke_target("git:https://github.com"));
-        assert!(!is_arke_target("Ark"));
+    fn only_simpledir_targets_are_forgotten() {
+        assert!(is_simpledir_target("simpledir:nas.local"));
+        assert!(is_simpledir_target("SIMPLEDIR:files.example.com"));
+        assert!(!is_simpledir_target("Arke:files.example.com"));
+        assert!(!is_simpledir_target("simpledir:"));
+        assert!(!is_simpledir_target("Arkey:host"));
+        assert!(!is_simpledir_target("git:https://github.com"));
+        assert!(!is_simpledir_target("Ark"));
     }
 }

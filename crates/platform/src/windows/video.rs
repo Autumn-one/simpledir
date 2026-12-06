@@ -1,4 +1,4 @@
-//! Video playback for Quick Look (#37), run only in the video host process (`arke.exe
+//! Video playback for Quick Look (#37), run only in the video host process (`simpledir.exe
 //! --video-host`, the app's `video_host.rs`), never in Arke's: the decoders it loads may be anyone's
 //! (Store codec extensions, codec packs) and may crash or hang.
 //!

@@ -9,7 +9,7 @@ pub(crate) use super::unported::sys::current_user_sid;
 #[cfg(windows)]
 pub(crate) use arke_indexd::sec::current_user_sid;
 
-// The whole-computer search service (Windows: arke-indexd, `arke.exe --indexd`): whether it is
+// The whole-computer search service (Windows: arke-indexd, `simpledir.exe --indexd`): whether it is
 // installed and its version, its journal of the drives' changes and file tables, and whose
 // profile folders it lists without contents
 #[cfg(not(windows))]
@@ -211,7 +211,7 @@ pub(crate) use super::windows::{long_tempdir, profile_label};
 pub(crate) use super::unported::sys::before_quit;
 #[cfg(windows)]
 pub(crate) use super::windows::before_quit;
-// The platform's one-shot helper commands of arke.exe (`None`: not one of them)
+// The platform's one-shot helper commands of simpledir.exe (`None`: not one of them)
 #[cfg(not(windows))]
 pub(crate) use super::unported::sys::run_helper;
 #[cfg(not(windows))]

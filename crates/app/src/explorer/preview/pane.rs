@@ -77,6 +77,8 @@ pub(crate) enum PreviewEvent {
     Properties { path: PathBuf, is_dir: bool },
     /// A row of a previewed folder was clicked: enter `dir` and select `name` there.
     EnterSelecting { dir: PathBuf, name: Arc<str> },
+    /// Open several files selected in a Quick Look folder.
+    OpenLookFiles(Vec<PathBuf>),
     /// Quick Look's previous or next button: the item before or after the cursor.
     Step { forward: bool },
     /// Quick Look's Close, or a click on the veil around it.
@@ -103,6 +105,8 @@ pub(crate) struct PreviewPane {
     pub(crate) preview: Option<Preview>,
     /// The reads, scrolling, zoom and dividers.
     pub(crate) previewer: Previewer,
+    /// The selection and drag in the folder shown inside Quick Look.
+    pub(super) look_folder: super::look_folder::LookFolder,
     /// Dates as the details show them (see `details.rs`), kept for the minute they were made in.
     dates: std::cell::RefCell<DateTexts>,
     /// Redraws when the display preferences it draws from change: the boundary's place, dates
@@ -124,6 +128,7 @@ impl PreviewPane {
             events_tx,
             preview: None,
             previewer: Previewer::new(),
+            look_folder: super::look_folder::LookFolder::default(),
             dates: std::cell::RefCell::default(),
             _redraw: crate::redraw::follow(crate::redraw::Stores::PREFS, cx),
         }
@@ -132,6 +137,11 @@ impl PreviewPane {
     /// The pane's state the preview draws from changed, or may have: redraws only if it did.
     pub(in crate::explorer) fn set_props(&mut self, props: PreviewProps, cx: &mut Context<Self>) {
         if self.props != props {
+            if props.look_open && !self.props.look_open {
+                self.look_folder = super::look_folder::LookFolder::default();
+            } else if !props.look_open {
+                self.look_folder.cancel_drag();
+            }
             self.props = props;
             cx.notify();
         }
@@ -879,18 +889,37 @@ impl PreviewPane {
         scroll: &gpui::ScrollHandle,
         cx: Option<&mut Context<Self>>,
     ) -> AnyElement {
-        Self::folder_list_at(dir, entries, total, None, scroll, cx)
+        Self::folder_list_at(
+            entries,
+            total,
+            None,
+            scroll,
+            |list| list,
+            |row, _, entry| {
+                let Some(cx) = cx.as_deref() else { return row };
+                let dir = dir.to_path_buf();
+                let name = Arc::clone(&entry.name);
+                row.cursor_pointer()
+                    .hover(|s| s.bg(theme::wash()))
+                    .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                        cx.emit(PreviewEvent::EnterSelecting {
+                            dir: dir.clone(),
+                            name: Arc::clone(&name),
+                        });
+                    }))
+            },
+        )
     }
 
     /// [`folder_list`](Self::folder_list); `zoom` is Quick Look's text scale (`None` in the
     /// pane, which keeps the text size around it).
     pub(super) fn folder_list_at(
-        dir: &Path,
-        entries: &Arc<Vec<Entry>>,
+        entries: &[Entry],
         total: usize,
         zoom: Option<f32>,
         scroll: &gpui::ScrollHandle,
-        mut cx: Option<&mut Context<Self>>,
+        list: impl FnOnce(gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div>,
+        mut row: impl FnMut(gpui::Stateful<gpui::Div>, usize, &Entry) -> gpui::Stateful<gpui::Div>,
     ) -> AnyElement {
         let scale = zoom.unwrap_or(1.);
         if entries.is_empty() {
@@ -908,7 +937,7 @@ impl PreviewPane {
             .iter()
             .enumerate()
             .map(|(ix, entry)| {
-                let row = div()
+                let item = div()
                     .id(("preview-row", ix))
                     .h((theme::s_24() + theme::s_4()) * scale)
                     .px(theme::s_8())
@@ -926,27 +955,11 @@ impl PreviewPane {
                             .truncate()
                             .child(SharedString::from(Arc::clone(&entry.name))),
                     );
-                match cx.as_deref_mut() {
-                    Some(cx) => {
-                        let dir = dir.to_path_buf();
-                        let name = Arc::clone(&entry.name);
-                        row.cursor_pointer()
-                            .hover(|s| s.bg(theme::wash()))
-                            .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
-                                cx.emit(PreviewEvent::EnterSelecting {
-                                    dir: dir.clone(),
-                                    name: Arc::clone(&name),
-                                });
-                            }))
-                            .into_any_element()
-                    }
-                    None => row.into_any_element(),
-                }
+                row(item, ix, entry).into_any_element()
             })
             .collect();
         let more = total.saturating_sub(entries.len());
-        div()
-            .id("preview-folder")
+        list(div().id("preview-folder"))
             .size_full()
             .flex()
             .flex_col()

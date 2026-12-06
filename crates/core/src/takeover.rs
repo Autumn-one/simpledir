@@ -72,7 +72,7 @@ pub fn classify(parsing_name: &str, attrs: ShellAttrs) -> Option<Target> {
     Some(Target::Folder(PathBuf::from(name)))
 }
 
-/// What `arke.exe <argument>` does when the shell starts it as the folder handler.
+/// What `simpledir.exe <argument>` does when the shell starts it as the folder handler.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Route {
     /// Arke shows it.
