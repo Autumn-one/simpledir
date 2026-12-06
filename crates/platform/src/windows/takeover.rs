@@ -15,8 +15,8 @@
 //!   their window's handle, so tabs in a window the user is already using are never touched) is
 //!   read through `IShellBrowser` -> `IFolderView2`: the folder's parsing name and its selection.
 //! - `core::takeover::classify` decides whether Arke can show that folder. If so the window is
-//!   hidden, Arke opens the folder (with the selection) and only then the Explorer window is closed
-//!   with `IWebBrowser2::Quit`. Anything else is never touched.
+//!   hidden and Arke prepares its listing and selection. The watcher checks the original HWND,
+//!   folder, selection and single-tab state again before `IWebBrowser2::Quit`.
 //!
 //! The early path (#285) keeps that window from showing at all. `explorer.exe <folder>` is a short
 //! launcher that hands the request to the shell and exits; the shell's window shows 0.6–0.8 s after
@@ -41,11 +41,11 @@
 //! request says it is unchecked. Arke then looks at it off the UI thread and opens it only if it is
 //! a folder and the request is still awaited; anything else (missing, a file, an unreachable server,
 //! credentials needed) is answered `false`, and the folder goes back to File Explorer, which shows
-//! its own prompt or error. No answer within [`OPEN_TIMEOUT`] counts as a failure for these, too.
+//! its own prompt or error. No answer within [`EARLY_OPEN_TIMEOUT`] counts as a failure, too.
 //!
 //! Left alone: File Explorer opened on purpose (a window at Home or This PC: the taskbar, Start or a
 //! bare `explorer.exe`), windows opened while Shift is held, windows of elevated processes, windows Arke
-//! itself asked Explorer for ("Show in File Explorer", see [`note_reveal`]), and every folder Arke
+//! itself asked Explorer for ("Show in File Explorer", see [`reveal_in_explorer`]), and every folder Arke
 //! cannot show (Control Panel, Network, phones, archives, search results, ...).
 //!
 //! Everything runs on one dedicated STA thread with a message loop (COM and WinEvent events arrive
@@ -56,7 +56,7 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -66,14 +66,14 @@ use windows::Wdk::System::Threading::{
     NtQueryInformationProcess, ProcessBasicInformation, ProcessCommandLineInformation,
 };
 use windows::Win32::Foundation::{
-    FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, NTSTATUS, UNICODE_STRING, WPARAM,
+    E_NOTIMPL, FILETIME, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, NTSTATUS, UNICODE_STRING,
+    WPARAM,
 };
 use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY};
 use windows::Win32::Storage::FileSystem::GetDriveTypeW;
 use windows::Win32::System::Com::{
-    CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance,
-    CoInitializeEx, CoTaskMemFree, CoUninitialize, IConnectionPointContainer, IDispatch_Impl,
-    IServiceProvider,
+    CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree, IConnectionPointContainer,
+    IDispatch_Impl, IServiceProvider,
 };
 use windows::Win32::System::Com::{DISPATCH_FLAGS, DISPPARAMS, EXCEPINFO, ITypeInfo};
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
@@ -90,14 +90,16 @@ use windows::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWi
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_SHIFT};
 use windows::Win32::UI::Shell::{
     DShellWindowsEvents, DShellWindowsEvents_Impl, IFolderView2, IPersistFolder2, IShellBrowser,
-    IShellItem, IShellWindows, IWebBrowser2, PathCreateFromUrlAlloc, SHCreateItemFromIDList,
-    SID_STopLevelBrowser, SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, ShellWindows,
+    IShellItem, IShellWindows, IWebBrowser2, SHCreateItemFromIDList, SID_STopLevelBrowser,
+    SIGDN_DESKTOPABSOLUTEPARSING, SIGDN_FILESYSPATH, SVGIO_SELECTION, ShellWindows,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, EVENT_OBJECT_CREATE, GetClassNameW, GetMessageW, GetShellWindow,
-    GetWindowThreadProcessId, IsWindow, KillTimer, MSG, OBJID_WINDOW, PostThreadMessageW, SW_HIDE,
-    SW_SHOWNA, SetTimer, ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT,
-    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_NULL, WM_QUIT, WM_TIMER,
+    DispatchMessageW, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_SHOW,
+    EnumChildWindows, EnumWindows, GA_ROOT, GetAncestor, GetClassNameW, GetMessageW, GetPropW,
+    GetShellWindow, GetWindowThreadProcessId, IsWindow, KillTimer, MSG, OBJID_WINDOW, PM_NOREMOVE,
+    PeekMessageW, PostThreadMessageW, RemovePropW, SW_HIDE, SW_SHOWNA, SetPropW, SetTimer,
+    ShowWindowAsync, TranslateMessage, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP,
+    WM_NULL, WM_QUIT, WM_TIMER, WM_USER,
 };
 use windows::core::{GUID, Interface, Owned, PCWSTR, PWSTR, implement};
 
@@ -105,19 +107,24 @@ use crate::error::PlatformError;
 use crate::takeover::OpenRequest;
 
 /// How long a new window may take to show its first folder before it is given up on.
-const VIEW_TIMEOUT: Duration = Duration::from_secs(3);
+const VIEW_TIMEOUT: Duration = Duration::from_secs(4);
 /// How long to wait for a selection ("Show in folder" sets it right after navigating).
 const SELECTION_WAIT: Duration = Duration::from_millis(300);
+const HOME_WAIT: Duration = Duration::from_millis(800);
 /// How long Arke has to open its window before Explorer's is shown again.
-const OPEN_TIMEOUT: Duration = Duration::from_millis(2500);
+const OPEN_TIMEOUT: Duration = Duration::from_secs(5);
+const EARLY_OPEN_TIMEOUT: Duration = Duration::from_millis(2500);
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 /// Poll interval while a new window is being examined.
 const FAST_TICK_MS: u32 = 10;
 /// Safety net in case an event is missed or the shell's window list went away.
-const SLOW_TICK_MS: u32 = 2000;
+const SLOW_TICK_MS: u32 = 1000;
 /// After `WindowRegistered`, how long to keep looking on the fast timer: the event comes before
 /// the new window is in the shell's list, and waiting for the slow scan left it on screen for up
 /// to two seconds (#285).
 const REGISTERED_LOOK: Duration = Duration::from_secs(2);
+const WM_EXPLORER_SHOWN: u32 = WM_APP + 0x286;
+const WM_WINDOW_DESTROYED: u32 = WM_APP + 0x287;
 
 /// Folders Arke itself handed to Explorer.
 static BYPASS: LazyLock<Mutex<Bypass>> = LazyLock::new(|| Mutex::new(Bypass::default()));
@@ -136,16 +143,6 @@ pub fn hand_drive_to_explorer(root: &Path) {
 /// keeps it handed over a while longer.
 pub fn handed_to_explorer(path: &Path) -> bool {
     HANDOFF.lock().covers(path, Instant::now())
-}
-
-/// Arke is about to open `path` in Explorer ("Show in File Explorer"); that window is not taken
-/// over.
-pub(crate) fn note_reveal(path: &Path, select: bool) {
-    // Servers never reach Explorer (the remote shell refuses them first); keep them out anyway.
-    if arke_core::remote::is_remote(path) {
-        return;
-    }
-    BYPASS.lock().add(path, select, Instant::now());
 }
 
 /// The running watcher; dropping it (or [`Watcher::stop`]) ends the thread.
@@ -258,39 +255,78 @@ mod sink {
     }
 }
 
-/// A new Explorer window being examined.
+/// A marker tied to this lifetime of the source HWND, including when handles get reused.
+struct WindowIdentity {
+    hwnd: HWND,
+    token: HANDLE,
+}
+
+impl WindowIdentity {
+    fn claim(hwnd: HWND) -> Option<Self> {
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        let token = HANDLE(NEXT.fetch_add(1, Ordering::Relaxed) as *mut _);
+        // SAFETY: the property stores an opaque value and is used only for equality.
+        unsafe { SetPropW(hwnd, windows::core::w!("Arke.Takeover"), Some(token)) }.ok()?;
+        Some(Self { hwnd, token })
+    }
+
+    fn matches(&self) -> bool {
+        // SAFETY: GetPropW only inspects the named value.
+        unsafe { GetPropW(self.hwnd, windows::core::w!("Arke.Takeover")) == self.token }
+    }
+}
+
+impl Drop for WindowIdentity {
+    fn drop(&mut self) {
+        if self.matches() {
+            // SAFETY: this property belongs to this candidate.
+            let _ = unsafe { RemovePropW(self.hwnd, windows::core::w!("Arke.Takeover")) };
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct SourceView {
+    target: Target,
+    select: Vec<String>,
+}
+
 struct Candidate {
-    hwnd: isize,
+    identity: WindowIdentity,
     browser: IWebBrowser2,
     first_seen: Instant,
-    /// Shift was down when the window appeared.
     shift: bool,
+    observation: Option<(SourceView, Instant)>,
+    hidden: bool,
     stage: Stage,
 }
 
 enum Stage {
-    /// Waiting for the first folder to show.
     Looking,
-    /// Taken-over folder known; Explorer's window hidden; waiting for a selection.
-    Selecting {
-        target: Target,
-        /// When the window's real folder showed up (the selection wait starts then); `None` while
-        /// the decision rests on the navigation URL alone.
-        view_ready: Option<Instant>,
-        hidden_after: Duration,
-    },
-    /// Arke was asked to open it; waiting for the answer.
     Opening {
+        source: SourceView,
         reply: flume::Receiver<bool>,
         since: Instant,
-        shown: Duration,
-        selected: usize,
+    },
+    Closing {
+        since: Instant,
     },
 }
 
+impl Drop for Candidate {
+    fn drop(&mut self) {
+        if self.hidden && self.identity.matches() {
+            // SAFETY: restores only the source window this candidate hid.
+            let _ = unsafe { ShowWindowAsync(self.identity.hwnd, SW_SHOWNA) };
+        }
+    }
+}
+
 struct Watch {
-    windows: IShellWindows,
+    windows: Option<IShellWindows>,
     seen: HashSet<isize>,
+    shift_windows: HashSet<isize>,
+    shown_pending: HashSet<isize>,
     candidates: Vec<Candidate>,
     tx: flume::Sender<OpenRequest>,
     test_root: Option<PathBuf>,
@@ -301,8 +337,16 @@ struct Watch {
 
 fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicBool) {
     log::info!("takeover: thread started");
-    // SAFETY: first COM call on this thread; paired with CoUninitialize below when it succeeds.
-    let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+    let _com = match super::fileops::Com::init() {
+        Ok(com) => com,
+        Err(err) => {
+            log::warn!("takeover: cannot initialize COM: {err}");
+            return;
+        }
+    };
+    let mut msg = MSG::default();
+    // SAFETY: creates this thread's message queue before another thread can post WM_QUIT.
+    let _ = unsafe { PeekMessageW(&raw mut msg, None, WM_USER, WM_USER, PM_NOREMOVE) };
     thread_id.store(
         // SAFETY: plain Win32 call.
         unsafe { GetCurrentThreadId() },
@@ -310,36 +354,34 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
     );
     if stopped.load(Ordering::SeqCst) {
         // Stopped before the id was published; nobody will post WM_QUIT.
-        if com.is_ok() {
-            // SAFETY: pairs with the successful CoInitializeEx above.
-            unsafe { CoUninitialize() };
-        }
         return;
     }
     let registered = Arc::new(AtomicBool::new(false));
     let test_root = std::env::var_os("ARKE_TAKEOVER_TEST_ROOT").map(PathBuf::from);
-    let mut connection = connect(&registered);
-    let Some((windows, _)) = connection.as_ref() else {
-        log::warn!("takeover: cannot reach the shell's window list, not watching");
-        if com.is_ok() {
-            // SAFETY: pairs with the successful CoInitializeEx above.
-            unsafe { CoUninitialize() };
-        }
-        return;
-    };
+    let mut connection = None;
     let mut watch = Watch {
-        windows: windows.clone(),
+        windows: None,
         seen: HashSet::new(),
+        shift_windows: HashSet::new(),
+        shown_pending: HashSet::new(),
         candidates: Vec::new(),
         tx: tx.clone(),
         test_root,
         fast_timer: 0,
         looking_until: None,
     };
-    watch.seed();
-    let early = start_early(tx, watch.test_root.clone());
+    // Seed native HWNDs before connecting. Some existing windows have not registered with COM yet.
+    let seed = desktop_explorer_windows(&mut watch.seen);
+    if let Err(err) = seed {
+        log::warn!("takeover: cannot enumerate existing Explorer windows: {err}");
+        return;
+    }
+    let _lifecycle = start_lifecycle();
+    watch.reconnect(&registered, &mut connection);
+    let _early = start_early(tx, watch.test_root.clone());
     // SAFETY: a thread timer (no window): WM_TIMER arrives in this thread's queue.
     let slow_timer = unsafe { SetTimer(None, 0, SLOW_TICK_MS, None) };
+    watch.update_timer();
     log::info!(
         "takeover: watching ({} Explorer windows already open{})",
         watch.seen.len(),
@@ -349,7 +391,6 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
             .map_or(String::new(), |r| format!(", test root {}", r.display()))
     );
 
-    let mut msg = MSG::default();
     loop {
         // SAFETY: msg is a valid out pointer; blocks until a message arrives.
         let got = unsafe { GetMessageW(&raw mut msg, None, 0, 0) };
@@ -359,12 +400,8 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
         let is_slow = msg.message == WM_TIMER && msg.hwnd.0.is_null() && msg.wParam.0 == slow_timer;
         if msg.message == WM_TIMER && msg.hwnd.0.is_null() {
             if is_slow {
-                if watch.scan().is_err() {
-                    // The shell's list went away (Explorer restarted): connect again.
-                    connection = connect(&registered);
-                    if let Some((windows, _)) = connection.as_ref() {
-                        watch.windows = windows.clone();
-                    }
+                if watch.windows.is_none() || watch.scan().is_err() {
+                    watch.reconnect(&registered, &mut connection);
                 }
             } else {
                 watch.look();
@@ -373,6 +410,22 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
             }
         } else if msg.message == WM_PROCESS_EXITED && msg.hwnd.0.is_null() {
             forget_exited(msg.wParam.0 as u32);
+        } else if msg.message == WM_WINDOW_DESTROYED && msg.hwnd.0.is_null() {
+            watch.seen.remove(&msg.lParam.0);
+            watch.shift_windows.remove(&msg.lParam.0);
+            watch.shown_pending.remove(&msg.lParam.0);
+        } else if msg.message == WM_EXPLORER_SHOWN && msg.hwnd.0.is_null() {
+            if msg.wParam.0 != 0 {
+                watch.shift_windows.insert(msg.lParam.0);
+            }
+            if !watch.seen.contains(&msg.lParam.0) {
+                watch.shown_pending.insert(msg.lParam.0);
+                if watch.windows.is_none() {
+                    watch.reconnect(&registered, &mut connection);
+                }
+                watch.looking_until = Some(Instant::now() + REGISTERED_LOOK);
+                watch.look();
+            }
         } else {
             // Ignored: the answer says whether a character message was made, not an error.
             // SAFETY: msg came from GetMessageW.
@@ -386,30 +439,14 @@ fn run(tx: &flume::Sender<OpenRequest>, thread_id: &AtomicU32, stopped: &AtomicB
         }
         watch.update_timer();
     }
-    // Anything still hidden goes back to the user.
-    for c in watch.candidates.drain(..) {
-        if !matches!(c.stage, Stage::Looking) {
-            // Ignored: a window that is gone has nothing to show, and there is nothing else to
-            // try for one that is still there.
-            // SAFETY: asynchronous post to a window handle; harmless if it is gone.
-            let _ = unsafe { ShowWindowAsync(HWND(c.hwnd as *mut _), SW_SHOWNA) };
-        }
-    }
-    // Ignored, both: this thread is ending, and a timer that is already gone needs no killing.
-    // Unadvising happens as `connection` drops.
+    watch.candidates.clear();
     // SAFETY: kills a timer created above.
     let _ = unsafe { KillTimer(None, slow_timer) };
     if watch.fast_timer != 0 {
         // SAFETY: as above.
         let _ = unsafe { KillTimer(None, watch.fast_timer) };
     }
-    drop(early);
-    drop(connection);
     log::info!("takeover: stopped");
-    if com.is_ok() {
-        // SAFETY: pairs with the successful CoInitializeEx above.
-        unsafe { CoUninitialize() };
-    }
 }
 
 /// The shell's window list and the event subscription (unsubscribed on drop).
@@ -456,6 +493,83 @@ fn class_name(hwnd: HWND) -> String {
     // SAFETY: buf is valid and writable for the call.
     let len = unsafe { GetClassNameW(hwnd, &mut buf) };
     String::from_utf16_lossy(&buf[..usize::try_from(len).unwrap_or(0)])
+}
+
+fn explorer_frame(hwnd: HWND) -> bool {
+    // SAFETY: GetAncestor only inspects the HWND.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    root == hwnd && class_name(hwnd) == "CabinetWClass"
+}
+
+fn desktop_explorer_windows(windows: &mut HashSet<isize>) -> windows::core::Result<()> {
+    unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        if class_name(hwnd) == "CabinetWClass" {
+            // SAFETY: EnumWindows is synchronous and the caller supplies this set exclusively.
+            unsafe { &mut *(data.0 as *mut HashSet<isize>) }.insert(hwnd.0 as isize);
+        }
+        true.into()
+    }
+    // SAFETY: the callback uses the supplied pointer only during the enumeration.
+    unsafe { EnumWindows(Some(collect), LPARAM(std::ptr::from_mut(windows) as isize)) }
+}
+
+struct LifecycleHook(HWINEVENTHOOK);
+
+impl Drop for LifecycleHook {
+    fn drop(&mut self) {
+        // SAFETY: created on this same thread by start_lifecycle.
+        let _ = unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
+fn start_lifecycle() -> Option<LifecycleHook> {
+    // SAFETY: out-of-context delivery uses the watcher thread's message queue.
+    let hook = unsafe {
+        SetWinEventHook(
+            EVENT_OBJECT_DESTROY,
+            EVENT_OBJECT_SHOW,
+            None,
+            Some(on_lifecycle),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        )
+    };
+    if hook.is_invalid() {
+        log::warn!("takeover: no Explorer show/destroy events, using Shell discovery");
+        return None;
+    }
+    Some(LifecycleHook(hook))
+}
+
+unsafe extern "system" fn on_lifecycle(
+    _: HWINEVENTHOOK,
+    event: u32,
+    hwnd: HWND,
+    object: i32,
+    child: i32,
+    _: u32,
+    _: u32,
+) {
+    if hwnd.0.is_null() || object != OBJID_WINDOW.0 || child != 0 {
+        return;
+    }
+    let (message, shift) = match event {
+        EVENT_OBJECT_DESTROY => (WM_WINDOW_DESTROYED, false),
+        EVENT_OBJECT_SHOW if explorer_frame(hwnd) => (WM_EXPLORER_SHOWN, shift_down()),
+        _ => return,
+    };
+    // SAFETY: obtains the current WinEvent thread id.
+    let thread = unsafe { GetCurrentThreadId() };
+    // SAFETY: sends plain values to our own queue, keeping COM out of the callback.
+    let _ = unsafe {
+        PostThreadMessageW(
+            thread,
+            message,
+            WPARAM(usize::from(shift)),
+            LPARAM(hwnd.0 as isize),
+        )
+    };
 }
 
 /// Whether the window belongs to a process above Arke's integrity level (an elevated File Explorer
@@ -566,72 +680,98 @@ fn read_location(browser: &IWebBrowser2) -> Option<(String, ShellAttrs, IFolderV
     Some((parsing?, attrs, folder_view))
 }
 
-/// The folder a window is navigating to, from its URL (known before the view exists). Only
-/// `file:` URLs count.
-fn navigation_path(browser: &IWebBrowser2) -> Option<String> {
-    // SAFETY: a valid interface pointer; the URL is an owned BSTR.
-    let url = unsafe { browser.LocationURL() }.ok()?;
-    if url.len() < 5 || !url.to_string().get(..5)?.eq_ignore_ascii_case("file:") {
+/// An empty selection is valid. A failed or partial read leaves the source unclaimed.
+fn read_selection(view: &IFolderView2) -> Option<Vec<String>> {
+    // SAFETY: all COM objects are owned by this STA.
+    let selected = unsafe { view.ItemCount(SVGIO_SELECTION) }.ok()?;
+    if selected == 0 {
+        return Some(Vec::new());
+    }
+    // SAFETY: the selection and its items are owned interfaces.
+    let array = unsafe { view.GetSelection(false) }.ok()?;
+    // SAFETY: the array is an owned interface on this apartment.
+    let count = unsafe { array.GetCount() }.ok()?;
+    if u32::try_from(selected).ok()? != count {
         return None;
     }
-    let mut out = windows::core::PWSTR::null();
-    // SAFETY: url is NUL-terminated and outlives the call; out is a valid out pointer, and the
-    // string it gets is freed below.
-    unsafe { PathCreateFromUrlAlloc(PCWSTR(url.as_ptr()), &raw mut out, 0) }.ok()?;
-    // SAFETY: out is the NUL-terminated string just returned, not freed yet.
-    let path = unsafe { out.to_string() }.ok();
-    // SAFETY: allocated with the COM task allocator; freed once, here.
-    unsafe { CoTaskMemFree(Some(out.0 as *const _)) };
-    path
+    let mut out = Vec::new();
+    for index in 0..count {
+        // SAFETY: the index is in the array.
+        let item = unsafe { array.GetItemAt(index) }.ok()?;
+        // SAFETY: the item is valid, and the result uses the COM allocator.
+        let name = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) }.ok()?;
+        // SAFETY: the allocated string is still live.
+        let path = unsafe { name.to_string() };
+        // SAFETY: releases the string from GetDisplayName.
+        unsafe { CoTaskMemFree(Some(name.0.cast())) };
+        out.push(path.ok()?);
+    }
+    Some(out)
 }
 
-/// Full paths of the selected items.
-fn read_selection(browser: &IWebBrowser2) -> Vec<String> {
-    let Some((_, _, view)) = read_location(browser) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    // SAFETY: a valid interface pointer; the result is an owned COM object.
-    let Ok(array) = (unsafe { view.GetSelection(false) }) else {
-        return out;
-    };
-    // SAFETY: as above.
-    let count = unsafe { array.GetCount() }.unwrap_or(0);
-    for ix in 0..count {
-        // SAFETY: as above.
-        let Ok(item) = (unsafe { array.GetItemAt(ix) }) else {
-            continue;
-        };
-        // SAFETY: as above; the name is ours and freed below.
-        if let Ok(name) = unsafe { item.GetDisplayName(SIGDN_FILESYSPATH) } {
-            // SAFETY: name is the NUL-terminated string just returned, not freed yet.
-            if let Ok(path) = unsafe { name.to_string() } {
-                out.push(path);
-            }
-            // SAFETY: allocated by the shell with the COM task allocator; freed once, here.
-            unsafe { CoTaskMemFree(Some(name.0 as *const _)) };
+fn read_source(browser: &IWebBrowser2) -> Option<SourceView> {
+    let (parsing, attrs, view) = read_location(browser)?;
+    let target = takeover::classify(&parsing, attrs)?;
+    let mut select = if let Target::Folder(folder) = &target {
+        let paths = read_selection(&view)?;
+        let names = takeover::selected_names(folder, &paths);
+        if names.len() != paths.len() {
+            return None;
         }
+        names
+    } else {
+        // SAFETY: verify that the virtual page has no selection Arke would discard.
+        if unsafe { view.ItemCount(SVGIO_SELECTION) }.ok()? != 0 {
+            return None;
+        }
+        Vec::new()
+    };
+    select.sort_unstable();
+    Some(SourceView { target, select })
+}
+
+fn single_tab(hwnd: HWND) -> bool {
+    unsafe extern "system" fn count(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        if class_name(hwnd) == "ShellTabWindowClass" {
+            // SAFETY: synchronous enumeration with a live exclusive counter.
+            *unsafe { &mut *(data.0 as *mut u32) } += 1;
+        }
+        true.into()
     }
-    out
+    let mut tabs = 0u32;
+    // SAFETY: the callback uses the counter only during the enumeration.
+    let _ = unsafe { EnumChildWindows(Some(hwnd), Some(count), LPARAM((&raw mut tabs) as isize)) };
+    tabs == 1 || (tabs == 0 && super::windows_version().is_some_and(|(_, _, build)| build < 22621))
 }
 
 impl Watch {
-    /// Notes every Explorer window that already exists, so only later ones are taken over.
-    fn seed(&mut self) {
-        for (hwnd, _) in self.list() {
-            self.seen.insert(hwnd);
+    fn reconnect(
+        &mut self,
+        registered: &Arc<AtomicBool>,
+        connection: &mut Option<(IShellWindows, Option<Subscription>)>,
+    ) {
+        self.windows = None;
+        *connection = None;
+        *connection = connect(registered);
+        if let Some((windows, _)) = connection.as_ref() {
+            self.windows = Some(windows.clone());
+            let _ = self.scan();
         }
     }
 
     /// Explorer windows in the shell's list (one entry per tab).
-    fn list(&self) -> Vec<(isize, IWebBrowser2)> {
+    fn list(&self) -> windows::core::Result<Vec<(isize, IWebBrowser2)>> {
         let mut out = Vec::new();
+        let windows = self
+            .windows
+            .as_ref()
+            .ok_or_else(|| windows::core::Error::from(E_NOTIMPL))?;
         // SAFETY: a valid interface pointer.
-        let count = unsafe { self.windows.Count() }.unwrap_or(0);
+        let count = unsafe { windows.Count() }?;
         for ix in 0..count {
             let index = VARIANT::from(ix);
             // SAFETY: as above; the item is an owned COM object.
-            let Ok(item) = (unsafe { self.windows.Item(&index) }) else {
+            let Ok(item) = (unsafe { windows.Item(&index) }) else {
                 continue;
             };
             let Ok(browser) = item.cast::<IWebBrowser2>() else {
@@ -642,11 +782,12 @@ impl Watch {
                 continue;
             };
             let hwnd = raw.0;
-            if class_name(HWND(hwnd as *mut _)) == "CabinetWClass" {
+            let window = HWND(hwnd as *mut _);
+            if explorer_frame(window) {
                 out.push((hwnd, browser));
             }
         }
-        out
+        Ok(out)
     }
 
     /// After `WindowRegistered`: scans until the new window is in the list, or the time is up.
@@ -655,8 +796,10 @@ impl Watch {
             return;
         };
         let found = self.scan().unwrap_or(false);
-        if found || Instant::now() >= until {
+        self.shown_pending.retain(|hwnd| !self.seen.contains(hwnd));
+        if (found && self.shown_pending.is_empty()) || Instant::now() >= until {
             self.looking_until = None;
+            self.shown_pending.clear();
         }
     }
 
@@ -664,23 +807,35 @@ impl Watch {
     /// shell's list is gone.
     fn scan(&mut self) -> windows::core::Result<bool> {
         let shift = shift_down();
-        // SAFETY: valid interface pointer.
-        unsafe { self.windows.Count() }?;
+        let windows = self.list()?;
         // Forget closed windows so a reused handle counts as new again.
         // SAFETY: IsWindow only inspects the handle.
         self.seen
             .retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
+        // SAFETY: same check for windows deliberately shown with Shift held.
+        self.shift_windows
+            .retain(|&h| unsafe { IsWindow(Some(HWND(h as *mut _))) }.as_bool());
         let now = Instant::now();
         let mut found = false;
-        for (hwnd, browser) in self.list() {
+        for (hwnd, browser) in windows {
             if self.seen.insert(hwnd) {
                 found = true;
                 log::info!("takeover: new Explorer window {hwnd:x}");
+                let window = HWND(hwnd as *mut _);
+                let shift = shift || self.shift_windows.contains(&hwnd);
+                if shift || above_us(window) {
+                    continue;
+                }
+                let Some(identity) = WindowIdentity::claim(window) else {
+                    continue;
+                };
                 self.candidates.push(Candidate {
-                    hwnd,
+                    identity,
                     browser,
                     first_seen: now,
                     shift,
+                    observation: None,
+                    hidden: false,
                     stage: Stage::Looking,
                 });
             }
@@ -697,199 +852,114 @@ impl Watch {
         self.candidates = candidates;
     }
 
-    /// Returns `true` when the candidate is finished.
-    #[expect(clippy::too_many_lines, reason = "one candidate's steps, in order")]
+    /// Returns true when a candidate can be dropped, restoring its source if it is still hidden.
     fn advance(&self, c: &mut Candidate) -> bool {
-        let hwnd = HWND(c.hwnd as *mut _);
-        // SAFETY: IsWindow only inspects the handle.
-        if !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+        let hwnd = c.identity.hwnd;
+        if !c.identity.matches() {
             return true;
         }
         let now = Instant::now();
+        if let Stage::Closing { since } = c.stage {
+            return now.duration_since(since) >= CLOSE_TIMEOUT;
+        }
+        if c.shift || shift_down() || self.shift_windows.contains(&(hwnd.0 as isize)) {
+            return true;
+        }
         match &c.stage {
-            Stage::Looking => {
-                // The window's view comes up late; the navigation URL is known earlier, which
-                // lets the window disappear sooner. The real folder is checked afterwards.
-                let located = read_location(&c.browser)
-                    .map(|(parsing, attrs, _)| (parsing, attrs, Some(now)))
-                    .or_else(|| {
-                        navigation_path(&c.browser).map(|path| {
-                            let attrs = ShellAttrs {
-                                filesystem: true,
-                                stream: false,
-                            };
-                            (path, attrs, None)
-                        })
-                    });
-                let Some((parsing, attrs, view_ready)) = located else {
-                    let gave_up = now.duration_since(c.first_seen) > VIEW_TIMEOUT;
-                    if gave_up {
-                        log::info!("takeover: window {:x} never showed a folder", c.hwnd);
-                    }
-                    return gave_up;
-                };
-                let Some(target) = self.decide(c, hwnd, &parsing, attrs) else {
-                    return true;
-                };
-                // Hide right away so the window doesn't linger while Arke opens. Ignored: a
-                // window that doesn't hide only stays on screen until it is closed.
-                // SAFETY: asynchronous post to a window handle.
-                let _ = unsafe { ShowWindowAsync(hwnd, SW_HIDE) };
-                c.stage = Stage::Selecting {
-                    target,
-                    view_ready,
-                    hidden_after: now.duration_since(c.first_seen),
-                };
-                false
-            }
-            Stage::Selecting {
-                target,
-                view_ready,
-                hidden_after,
-            } => {
-                let Some(ready) = *view_ready else {
-                    // Decided from the URL: confirm with the real folder before going on.
-                    match read_location(&c.browser) {
-                        Some((parsing, attrs, _)) => {
-                            if takeover::classify(&parsing, attrs).as_ref() == Some(target) {
-                                c.stage = Stage::Selecting {
-                                    target: target.clone(),
-                                    view_ready: Some(now),
-                                    hidden_after: *hidden_after,
-                                };
-                                return false;
-                            }
-                            log::info!("takeover: {parsing} is not what the URL said, restoring");
-                        }
-                        None if now.duration_since(c.first_seen) <= VIEW_TIMEOUT => return false,
-                        None => {}
-                    }
-                    // Ignored, as for every show below: there is nothing else to try.
-                    // SAFETY: asynchronous post to a window handle.
-                    let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
-                    return true;
-                };
-                let folder_target = matches!(target, Target::Folder(_));
-                let items = if folder_target {
-                    read_selection(&c.browser)
-                } else {
-                    Vec::new()
-                };
-                if folder_target && items.is_empty() && now.duration_since(ready) < SELECTION_WAIT {
-                    return false;
-                }
-                let select: Vec<String> = match target {
-                    Target::Folder(folder) => takeover::selected_names(folder, &items),
-                    _ => Vec::new(),
-                };
-                let selected = select.len();
-                let (reply, answer) = flume::bounded(1);
-                // SAFETY: only reads the window's thread id.
-                let explorer_thread = unsafe { GetWindowThreadProcessId(hwnd, None) };
-                let request = OpenRequest {
-                    target: target.clone(),
-                    select,
-                    explorer_thread,
-                    early: false,
-                    unchecked: false,
-                    reply,
-                };
-                if self.tx.send(request).is_err() {
-                    // Arke is shutting down.
-                    // SAFETY: asynchronous post to a window handle.
-                    let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
-                    return true;
-                }
-                c.stage = Stage::Opening {
-                    reply: answer,
-                    since: now,
-                    shown: *hidden_after,
-                    selected,
-                };
-                false
-            }
+            Stage::Looking => self.observe(c, now),
             Stage::Opening {
+                source,
                 reply,
                 since,
-                shown,
-                selected,
             } => match reply.try_recv() {
                 Ok(true) => {
-                    // SAFETY: valid interface pointer; closes the Explorer window.
-                    let closed = unsafe { c.browser.Quit() };
-                    log::info!(
-                        "takeover: Explorer window visible {} ms before hiding, Arke opened in {} ms, \
-                         {} ms from the window appearing to closing it, {} selected ({})",
-                        shown.as_millis(),
-                        now.duration_since(*since).as_millis(),
-                        now.duration_since(c.first_seen).as_millis(),
-                        selected,
-                        closed.map_or_else(|e| format!("Quit failed: {e}"), |()| "closed".into())
-                    );
-                    true
-                }
-                Ok(false) | Err(flume::TryRecvError::Disconnected) => {
-                    log::warn!(
-                        "takeover: Arke could not open the folder, leaving Explorer's window"
-                    );
-                    // SAFETY: asynchronous post to a window handle.
-                    let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
-                    true
-                }
-                Err(flume::TryRecvError::Empty) => {
-                    if now.duration_since(*since) > OPEN_TIMEOUT {
-                        // SAFETY: asynchronous post to a window handle.
-                        let _ = unsafe { ShowWindowAsync(hwnd, SW_SHOWNA) };
+                    let same_view = read_source(&c.browser).as_ref() == Some(source);
+                    // SAFETY: reads the HWND of this apartment's source browser.
+                    let same_com_window =
+                        unsafe { c.browser.HWND() }.is_ok_and(|h| h.0 == hwnd.0 as isize);
+                    if !same_view
+                        || !same_com_window
+                        || !c.identity.matches()
+                        || !single_tab(hwnd)
+                        || shift_down()
+                    {
+                        log::info!("takeover: Explorer changed during handoff, leaving its window");
                         return true;
                     }
+                    // SAFETY: revalidated source identity, view, selection and tab count.
+                    if let Err(err) = unsafe { c.browser.Quit() } {
+                        log::warn!("takeover: Explorer window did not close: {err}");
+                        return true;
+                    }
+                    c.stage = Stage::Closing { since: now };
                     false
                 }
+                Ok(false) | Err(flume::TryRecvError::Disconnected) => true,
+                Err(flume::TryRecvError::Empty) => now.duration_since(*since) >= OPEN_TIMEOUT,
             },
+            Stage::Closing { .. } => unreachable!("handled before reading the source"),
         }
     }
 
-    /// What to do with a window showing `parsing`; `None` leaves it to Explorer.
-    fn decide(
-        &self,
-        c: &Candidate,
-        hwnd: HWND,
-        parsing: &str,
-        attrs: ShellAttrs,
-    ) -> Option<Target> {
-        let Some(target) = takeover::classify(parsing, attrs) else {
-            log::info!("takeover: leaving {parsing} to Explorer");
-            return None;
+    fn observe(&self, c: &mut Candidate, now: Instant) -> bool {
+        if now.duration_since(c.first_seen) >= VIEW_TIMEOUT {
+            return true;
+        }
+        let Some(source) = read_source(&c.browser) else {
+            c.observation = None;
+            return false;
         };
-        if !takeover::watcher_takes(&target) {
-            log::info!("takeover: File Explorer opened at {parsing}, leaving it");
-            return None;
+        let stable_since = match &c.observation {
+            Some((previous, since)) if *previous == source => *since,
+            _ => {
+                c.observation = Some((source, now));
+                return false;
+            }
+        };
+        if !takeover::watcher_takes(&source.target) {
+            return now.duration_since(stable_since) >= HOME_WAIT;
         }
-        if !takeover::allowed_by_test_root(&target, self.test_root.as_deref()) {
-            return None;
+        if now.duration_since(stable_since) < SELECTION_WAIT {
+            return false;
         }
-        if c.shift || shift_down() {
-            log::info!("takeover: Shift held, leaving {parsing} to Explorer");
-            return None;
-        }
-        if above_us(hwnd) {
-            log::info!(
-                "takeover: window above Arke's integrity level, leaving {parsing} to Explorer"
-            );
-            return None;
-        }
-        if let Target::Folder(folder) = &target
-            && BYPASS.lock().take(folder, Instant::now())
+        let hwnd = c.identity.hwnd;
+        if !takeover::allowed_by_test_root(&source.target, self.test_root.as_deref())
+            || !single_tab(hwnd)
         {
-            log::info!("takeover: Arke asked for this window, leaving {parsing} to Explorer");
-            return None;
+            return true;
         }
-        if let Target::Folder(folder) = &target
-            && handed_to_explorer(folder)
+        let handle = hwnd.0 as isize;
+        let mut bypass = BYPASS.lock();
+        if bypass.retains(handle, &source.target, &source.select, now)
+            || matches!(&source.target, Target::Folder(folder) if handed_to_explorer(folder))
         {
-            log::info!("takeover: {parsing} is on a drive handed to Explorer, leaving it");
-            return None;
+            return true;
         }
-        Some(target)
+        if source.select.is_empty() && bypass.awaiting_selection(handle, &source.target, now) {
+            return false;
+        }
+        drop(bypass);
+        let (reply, answer) = flume::bounded(1);
+        // SAFETY: asynchronous change to the verified Explorer HWND.
+        c.hidden = unsafe { ShowWindowAsync(hwnd, SW_HIDE) }.as_bool();
+        let request = OpenRequest {
+            target: source.target.clone(),
+            select: source.select.clone(),
+            // SAFETY: reads the window's owning thread.
+            explorer_thread: unsafe { GetWindowThreadProcessId(hwnd, None) },
+            early: false,
+            unchecked: false,
+            reply,
+        };
+        if self.tx.send(request).is_err() {
+            return true;
+        }
+        c.stage = Stage::Opening {
+            source,
+            reply: answer,
+            since: now,
+        };
+        false
     }
 
     /// The fast timer runs only while a window is being examined or looked for.
@@ -1329,9 +1399,8 @@ impl Early {
         if ours {
             return None;
         }
-        // Arke's own request that didn't come from Arke's process; the watcher uses up the mark.
         if let Target::Folder(folder) = target
-            && (BYPASS.lock().holds(folder, Instant::now()) || handed_to_explorer(folder))
+            && handed_to_explorer(folder)
         {
             return None;
         }
@@ -1415,7 +1484,7 @@ impl Early {
                 false
             }
             Err(flume::TryRecvError::Empty) => {
-                let waiting = now.duration_since(p.since) <= OPEN_TIMEOUT;
+                let waiting = now.duration_since(p.since) <= EARLY_OPEN_TIMEOUT;
                 if !waiting && p.unchecked {
                     log::info!(
                         "takeover: early: no answer from Arke in time for network folder {:?}, \
@@ -1462,9 +1531,7 @@ fn early_busy() -> bool {
     })
 }
 
-/// Shows in File Explorer what Arke could not open. Started by Arke, so neither path takes it back
-/// (`reveal_in_explorer` notes it for the watcher). A Recycle Bin window goes to the watcher, which
-/// asks Arke once more and shows the window if that fails too.
+/// Shows in File Explorer what Arke could not open and reserves the native window for it.
 fn reopen_in_explorer(target: &Target, select: &[String]) {
     log::info!("takeover: early: Arke could not open {target:?}, opening it in File Explorer");
     let (path, select) = match target {
@@ -1486,13 +1553,35 @@ pub fn reveal_in_explorer(path: &Path, select: bool) -> Result<(), PlatformError
     use windows::Win32::UI::Shell::{SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     debug_assert!(!arke_core::fs::is_ui_thread());
-    // This Explorer window is wanted; "Open folders in Arke" must leave it alone.
-    note_reveal(path, select);
+    let folder = if select {
+        path.parent().unwrap_or(path)
+    } else {
+        path
+    };
+    let intent = if let takeover::Route::Arke(target) =
+        takeover::route_argument(&folder.to_string_lossy())
+    {
+        let mut existing = HashSet::new();
+        desktop_explorer_windows(&mut existing)?;
+        let selected = if select {
+            path.file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        } else {
+            None
+        };
+        Some(
+            BYPASS
+                .lock()
+                .add(target, selected, existing, Instant::now()),
+        )
+    } else {
+        None
+    };
     let quoted = format!("\"{}\"", path.display());
     let params = if select {
-        format!("/select,{quoted}")
+        format!("/n,/select,{quoted}")
     } else {
-        quoted
+        format!("/n,/e,{quoted}")
     };
     let file = windows::core::HSTRING::from("explorer.exe");
     let params = windows::core::HSTRING::from(params);
@@ -1505,7 +1594,13 @@ pub fn reveal_in_explorer(path: &Path, select: bool) -> Result<(), PlatformError
         ..Default::default()
     };
     // SAFETY: the string pointers in info are valid for the call. Only launches explorer.exe.
-    Ok(unsafe { ShellExecuteExW(&raw mut info) }?)
+    let result = unsafe { ShellExecuteExW(&raw mut info) };
+    if result.is_err()
+        && let Some(id) = intent
+    {
+        BYPASS.lock().cancel(id);
+    }
+    Ok(result?)
 }
 
 /// The process of the shell's desktop window; `None` when no shell runs.

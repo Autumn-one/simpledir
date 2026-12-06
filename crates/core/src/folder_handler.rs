@@ -9,6 +9,8 @@
 //!   browsers and editors), goes through these verbs, so no File Explorer window is created.
 //!   The COM class can be registered on its own first ([`register_com_class`]), so the verbs go
 //!   straight to COM mode without ever holding an empty `DelegateExecute` on the way (#540).
+//! - The more specific `Directory` and `Drive` verbs and the Recycle Bin's default open verb use
+//!   the same handler. This PC follows the optional Win+E setting.
 //! - Win+E: `CLSID\{52205fd8-...}\shell\opennewwindow\command` with an empty `DelegateExecute`
 //!   runs `"<arke.exe>" --home`. Only on request ([`apply_scoped`]): File Explorer started from the
 //!   taskbar or Start runs the same verb, so this also replaces File Explorer started on purpose.
@@ -46,6 +48,9 @@ const WIN_E_CLSID: &str = "{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
 pub const ARKE_CLSID: &str = "{8F3B6C21-4E7A-4D2B-9C5E-A1D04F7E3340}";
 /// Verbs of the `Folder` class that open a folder.
 const FOLDER_VERBS: [&str; 2] = ["open", "explore"];
+const FOLDER_CLASSES: [&str; 3] = ["Folder", "Directory", "Drive"];
+const THIS_PC: &str = crate::takeover::THIS_PC;
+const RECYCLE_BIN: &str = crate::takeover::RECYCLE_BIN;
 
 /// How the folder verbs reach Arke: what their `DelegateExecute` says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,7 +239,9 @@ fn command_exe(text: &str, suffix: &str) -> Option<PathBuf> {
 #[must_use]
 pub fn registered_exe(text: &str) -> Option<PathBuf> {
     [r#" "%1""#, " --home"]
-        .iter()
+        .into_iter()
+        .chain(std::iter::once(namespace_suffix(THIS_PC).as_str()))
+        .chain(std::iter::once(namespace_suffix(RECYCLE_BIN).as_str()))
         .find_map(|suffix| command_exe(text, suffix))
 }
 
@@ -258,35 +265,81 @@ fn classes_key(rest: &str) -> String {
 /// Arke's command under the verb without Arke's class id next to it (#540).
 fn specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
     let mut out = Vec::new();
-    for verb in FOLDER_VERBS {
-        let key = classes_key(&format!(r"Folder\shell\{verb}\command"));
-        let command = Spec {
-            key: key.clone(),
-            value: "",
-            data: format!(r#""{}" "%1""#, exe.display()),
-            pattern: Pattern::Command(r#" "%1""#.into()),
-        };
-        // Empty: the shell runs the default value instead of the stock handler. Arke's class id:
-        // the shell calls Arke over COM; the command stays for callers that ignore it.
-        let delegate = Spec {
-            key,
-            value: "DelegateExecute",
-            data: match mode {
-                VerbMode::Com => ARKE_CLSID.to_owned(),
-                VerbMode::Command => String::new(),
-            },
-            pattern: Pattern::Delegate,
-        };
-        match mode {
-            VerbMode::Com => out.extend([delegate, command]),
-            VerbMode::Command => out.extend([command, delegate]),
+    for class in FOLDER_CLASSES {
+        let shell = classes_key(&format!(r"{class}\shell"));
+        for verb in FOLDER_VERBS {
+            out.extend(open_specs(&shell, verb, exe, r#" "%1""#, mode));
+        }
+        if class != "Folder" {
+            // These classes can also define DelegateExecute on the verb itself.
+            out.push(Spec {
+                key: format!(r"{shell}\open"),
+                value: "DelegateExecute",
+                data: String::new(),
+                pattern: Pattern::Literal(String::new()),
+            });
+            out.push(default_open(shell));
         }
     }
+    out.extend(namespace_specs(RECYCLE_BIN, exe, mode));
     out.push(com_class_spec(exe));
     if win_e {
         out.extend(win_e_specs(exe));
+        out.extend(namespace_specs(THIS_PC, exe, mode));
     }
     out
+}
+
+fn open_specs(shell: &str, verb: &str, exe: &Path, suffix: &str, mode: VerbMode) -> [Spec; 2] {
+    let key = format!(r"{shell}\{verb}\command");
+    let command = Spec {
+        key: key.clone(),
+        value: "",
+        data: format!(r#""{}"{suffix}"#, exe.display()),
+        pattern: Pattern::Command(suffix.to_owned()),
+    };
+    let delegate = Spec {
+        key,
+        value: "DelegateExecute",
+        data: match mode {
+            VerbMode::Com => ARKE_CLSID.to_owned(),
+            VerbMode::Command => String::new(),
+        },
+        pattern: Pattern::Delegate,
+    };
+    match mode {
+        VerbMode::Com => [delegate, command],
+        VerbMode::Command => [command, delegate],
+    }
+}
+
+fn namespace_suffix(target: &str) -> String {
+    format!(r#" "{target}""#)
+}
+
+fn namespace_shell(target: &str) -> String {
+    let clsid = target.trim_start_matches("::");
+    classes_key(&format!(r"CLSID\{clsid}\shell"))
+}
+
+fn namespace_specs(target: &str, exe: &Path, mode: VerbMode) -> [Spec; 3] {
+    let shell = namespace_shell(target);
+    let [first, second] = open_specs(&shell, "open", exe, &namespace_suffix(target), mode);
+    [first, second, default_open(shell)]
+}
+
+fn default_open(key: String) -> Spec {
+    Spec {
+        key,
+        value: "",
+        data: "open".into(),
+        pattern: Pattern::Literal("open".into()),
+    }
+}
+
+fn has_shared_default(key: &str, value: &str) -> bool {
+    (key.ends_with(r"\shell") && value.is_empty())
+        || (!key.ends_with(r"\command") && value == "DelegateExecute")
 }
 
 /// The registration of Arke's COM class. COM appends `-Embedding` when it starts this.
@@ -314,9 +367,11 @@ fn in_put_back_order(entries: &mut [BackupEntry]) {
     entries.sort_by_key(|entry| {
         // 0: a command (the default value), 1: anything else (`DelegateExecute`), 2: the class.
         if entry.key.eq_ignore_ascii_case(&class) {
-            2
+            3
+        } else if entry.key.ends_with(r"\shell") && entry.value.is_empty() {
+            0
         } else {
-            u8::from(!entry.value.is_empty())
+            1 + u8::from(!entry.value.is_empty())
         }
     });
 }
@@ -554,7 +609,7 @@ fn apply_specs(
     for spec in specs {
         let current = reg.read(&spec.key, spec.value)?;
         // What to put back later: whatever is there that Arke didn't write.
-        let foreign = current.filter(|v| !spec.pattern.matches(v));
+        let foreign = current.clone().filter(|v| !spec.pattern.matches(v));
         let known = backup
             .entries
             .iter_mut()
@@ -574,7 +629,12 @@ fn apply_specs(
                 key: spec.key.clone(),
                 value: spec.value.to_owned(),
                 ours: spec.pattern.clone(),
-                prior: foreign,
+                // A stock or third-party default can already be "open" before we own the verb.
+                prior: if has_shared_default(&spec.key, spec.value) {
+                    current
+                } else {
+                    foreign
+                },
             });
             dirty = true;
         }
@@ -612,10 +672,18 @@ fn drop_win_e(reg: &dyn Registry, store: &dyn BackupStore) -> Result<usize, Erro
     let Some(mut backup) = store.load()? else {
         return Ok(0);
     };
-    let class = classes_key(&format!(r"CLSID\{WIN_E_CLSID}"));
+    let classes = [
+        classes_key(&format!(r"CLSID\{WIN_E_CLSID}")),
+        classes_key(&format!(r"CLSID\{}", THIS_PC.trim_start_matches("::"))),
+    ];
     let under = |key: &str| {
-        key.get(..class.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(&class))
+        classes.iter().any(|class| {
+            key.get(..class.len())
+                .is_some_and(|head| head.eq_ignore_ascii_case(class))
+                && key
+                    .get(class.len()..)
+                    .is_some_and(|tail| tail.is_empty() || tail.starts_with('\\'))
+        })
     };
     let (mut win_e, rest): (Vec<BackupEntry>, Vec<BackupEntry>) =
         backup.entries.drain(..).partition(|e| under(&e.key));
@@ -660,7 +728,10 @@ fn put_back(reg: &dyn Registry, entry: &BackupEntry) -> Result<PutBack, Error> {
     }
     // A backup from an older build may hold another Arke's command as the value before Arke:
     // that is Arke's too, so it goes away instead of coming back.
-    let prior = entry.prior.as_ref().filter(|p| !entry.ours.matches(p));
+    let prior = entry
+        .prior
+        .as_ref()
+        .filter(|p| has_shared_default(&entry.key, &entry.value) || !entry.ours.matches(p));
     match (prior, current) {
         (Some(prior), current) if current.as_ref() != Some(prior) => {
             reg.write(&entry.key, &entry.value, prior)?;
@@ -687,15 +758,39 @@ pub fn restore(reg: &dyn Registry, store: &dyn BackupStore) -> Result<Restored, 
         (b.entries, b.created_keys)
     } else {
         // No record of the originals: assume there were none.
-        let entries: Vec<BackupEntry> = specs(Path::new("arke.exe"), true, VerbMode::Command)
-            .into_iter()
-            .map(|s| BackupEntry {
+        let specs = specs(Path::new("arke.exe"), true, VerbMode::Command);
+        let mut entries = Vec::new();
+        for s in specs {
+            if has_shared_default(&s.key, s.value) || s.value == "DelegateExecute" {
+                let owned_key;
+                let command_key = if s.key.ends_with(r"\shell") {
+                    owned_key = format!(r"{}\open\command", s.key);
+                    owned_key.as_str()
+                } else if s.key.ends_with(r"\open") {
+                    owned_key = format!(r"{}\command", s.key);
+                    owned_key.as_str()
+                } else {
+                    s.key.as_str()
+                };
+                let command = reg.read(command_key, "")?.and_then(|v| v.as_sz());
+                if !command
+                    .as_deref()
+                    .and_then(registered_exe)
+                    .is_some_and(|path| {
+                        path.file_name()
+                            .is_some_and(|name| is_arke_exe(&name.to_string_lossy()))
+                    })
+                {
+                    continue;
+                }
+            }
+            entries.push(BackupEntry {
                 key: s.key,
                 value: s.value.to_owned(),
                 ours: s.pattern,
                 prior: None,
-            })
-            .collect();
+            });
+        }
         let created = entries.iter().flat_map(|e| chain(&e.key)).collect();
         (entries, created)
     };
@@ -741,12 +836,10 @@ fn delete_empty(reg: &dyn Registry, mut keys: Vec<String>) -> Result<(), Error> 
 /// Whether any folder verb or Win+E is registered to start `exe`. Removing one copy of Arke hands
 /// folders back only when they are this copy's: another copy keeps what it registered.
 pub fn handled_by(reg: &dyn Registry, exe: &Path) -> bool {
-    FOLDER_VERBS
-        .iter()
-        .map(|verb| classes_key(&format!(r"Folder\shell\{verb}\command")))
-        .chain(std::iter::once(classes_key(&format!(
-            r"CLSID\{WIN_E_CLSID}\shell\opennewwindow\command"
-        ))))
+    specs(exe, true, VerbMode::Command)
+        .into_iter()
+        .filter(|spec| spec.value.is_empty() && spec.key.ends_with(r"\command"))
+        .map(|spec| spec.key)
         .filter_map(|key| reg.read(&key, "").ok().flatten().and_then(|v| v.as_sz()))
         .filter_map(|command| registered_exe(&command))
         .any(|path| same_exe(&path, exe))
@@ -1190,14 +1283,14 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_folder_verbs_and_win_e_and_nothing_else() {
+    fn writes_the_folder_drives_namespace_and_win_e_verbs() {
         let reg = MemoryRegistry::default();
         let backup = MemoryBackup::default();
         let applied = apply(&reg, &backup, exe()).unwrap();
         assert_eq!(
             applied,
             Applied {
-                written: 7,
+                written: 25,
                 repaired: 0,
                 dropped: 0
             }
@@ -1211,17 +1304,41 @@ mod tests {
             Some(r#""C:\Apps\Arke\arke.exe" --home"#)
         );
         assert_eq!(reg.text(WIN_E_CMD, "DelegateExecute").as_deref(), Some(""));
-        for (key, _, _) in reg.snapshot() {
-            assert!(
-                key.starts_with(r"software\classes\folder")
-                    || key.starts_with(r"software\classes\clsid"),
-                "{key} is outside the Folder verbs and the Win+E class"
-            );
-            assert!(
-                !key.contains(r"\directory") && !key.contains(r"\drive"),
-                "Directory and Drive stay untouched"
-            );
+        for class in ["Directory", "Drive"] {
+            let shell = classes_key(&format!(r"{class}\shell"));
+            assert_eq!(reg.text(&shell, "").as_deref(), Some("open"));
+            for verb in FOLDER_VERBS {
+                assert_eq!(
+                    reg.text(&format!(r"{shell}\{verb}\command"), ""),
+                    Some(cmd(EXE))
+                );
+            }
         }
+        for id in [THIS_PC, RECYCLE_BIN] {
+            let shell = namespace_shell(id);
+            let command = reg.text(&format!(r"{shell}\open\command"), "").unwrap();
+            assert_eq!(registered_exe(&command).as_deref(), Some(exe()));
+            assert_eq!(reg.text(&shell, "").as_deref(), Some("open"));
+        }
+    }
+
+    #[test]
+    fn restores_existing_drive_and_namespace_defaults() {
+        let reg = MemoryRegistry::default();
+        let backup = MemoryBackup::default();
+        let drive = classes_key(r"Drive\shell");
+        let this_pc = namespace_shell(THIS_PC);
+        let bin = namespace_shell(RECYCLE_BIN);
+        reg.put(&drive, "", "open");
+        reg.put(&this_pc, "", "other");
+        reg.put(&bin, "", "browse");
+        let original = reg.snapshot();
+        apply(&reg, &backup, exe()).unwrap();
+        apply_scoped(&reg, &backup, exe(), false).unwrap();
+        assert_eq!(reg.text(&this_pc, "").as_deref(), Some("other"));
+        assert_eq!(reg.text(&bin, "").as_deref(), Some("open"));
+        restore(&reg, &backup).unwrap();
+        assert_eq!(reg.snapshot(), original);
     }
 
     #[test]
@@ -1232,8 +1349,8 @@ mod tests {
         reg.put(WIN_E_CMD, "", r#""D:\Other\fm.exe""#);
         let applied = apply_scoped(&reg, &backup, exe(), false).unwrap();
         assert_eq!(
-            applied.written, 5,
-            "only the folder verbs and the COM class"
+            applied.written, 20,
+            "the folder and Recycle Bin verbs and the COM class"
         );
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
@@ -1249,7 +1366,7 @@ mod tests {
         );
         let off = apply_scoped(&reg, &backup, exe(), false).unwrap();
         assert_eq!(off.written, 0);
-        assert_eq!(off.dropped, 2);
+        assert_eq!(off.dropped, 5);
         assert_eq!(
             reg.text(WIN_E_CMD, "").as_deref(),
             Some(r#""D:\Other\fm.exe""#)
@@ -1454,8 +1571,8 @@ mod tests {
         assert_eq!(
             applied,
             Applied {
-                written: 4,
-                repaired: 4,
+                written: 10,
+                repaired: 10,
                 dropped: 0
             }
         );
@@ -1504,7 +1621,10 @@ mod tests {
         assert!(!uses_com(&reg));
         let applied = apply_mode(&reg, &backup, exe(), true, VerbMode::Com).unwrap();
         assert!(uses_com(&reg));
-        assert_eq!(applied.written, 2, "only the two DelegateExecute values");
+        assert_eq!(
+            applied.written, 8,
+            "only the COM-capable DelegateExecute values"
+        );
         assert_eq!(applied.repaired, 0);
         for key in [OPEN_CMD, EXPLORE_CMD] {
             assert_eq!(
@@ -1553,11 +1673,12 @@ mod tests {
 
         let writes = reg.writes();
         let verbs = apply_mode(&reg, &backup, exe(), false, VerbMode::Com).unwrap();
+        assert_eq!(verbs.written, 19, "the folder and Recycle Bin verbs");
         assert_eq!(
-            verbs.written, 4,
-            "two commands and two DelegateExecute values"
+            reg.writes() - writes,
+            verbs.written,
+            "the class is not written again"
         );
-        assert_eq!(reg.writes() - writes, 4, "the class is not written again");
         for key in [OPEN_CMD, EXPLORE_CMD] {
             assert_eq!(
                 reg.text(key, "DelegateExecute").as_deref(),

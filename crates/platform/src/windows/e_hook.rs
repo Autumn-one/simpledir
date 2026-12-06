@@ -37,6 +37,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{Owned, PCWSTR};
 
+use crate::takeover::WinERequest;
+
 const VK_E: u16 = 0x45;
 const VK_LWIN: u16 = 0x5B;
 const VK_RWIN: u16 = 0x5C;
@@ -119,10 +121,10 @@ pub(crate) fn decide(
 }
 
 /// Where the hook sends Win+E presses; set while a hook runs.
-static TARGET: OnceLock<Mutex<Option<flume::Sender<()>>>> = OnceLock::new();
+static TARGET: OnceLock<Mutex<Option<flume::Sender<WinERequest>>>> = OnceLock::new();
 static E_TAKEN: AtomicBool = AtomicBool::new(false);
 
-fn target() -> &'static Mutex<Option<flume::Sender<()>>> {
+fn target() -> &'static Mutex<Option<flume::Sender<WinERequest>>> {
     TARGET.get_or_init(Mutex::default)
 }
 
@@ -145,7 +147,7 @@ unsafe impl Sync for StopEvent {}
 
 impl Hook {
     /// Installs the hook on a new thread; each Win+E arrives on `tx`.
-    pub fn start(tx: flume::Sender<()>) -> Option<Self> {
+    pub fn start(tx: flume::Sender<WinERequest>) -> Option<Self> {
         // SAFETY: an unnamed manual-reset event, not set.
         let event = unsafe { CreateEventW(None, true, false, PCWSTR::null()) }.ok()?;
         // SAFETY: CreateEventW returned a new handle that only this holds; closed when the
@@ -245,16 +247,34 @@ unsafe extern "system" fn on_key(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
             Verdict::Pass => {}
             Verdict::Swallow => return LRESULT(1),
             Verdict::Open => {
-                mask_start_menu();
                 if let Some(tx) = target().lock().as_ref() {
-                    let _ = tx.try_send(());
+                    match tx.try_send(WinERequest::new(restore_win_e)) {
+                        Ok(()) => {
+                            mask_start_menu();
+                            return LRESULT(1);
+                        }
+                        Err(err) => err.into_inner().delivered(),
+                    }
                 }
-                return LRESULT(1);
+                E_TAKEN.store(false, Ordering::SeqCst);
             }
         }
     }
     // SAFETY: passes the event on unchanged.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
+}
+
+fn restore_win_e() {
+    let _ = std::thread::Builder::new()
+        .name("win-e-fallback".into())
+        .spawn(|| {
+            if let Err(err) = super::takeover::reveal_in_explorer(
+                std::path::Path::new("shell:MyComputerFolder"),
+                false,
+            ) {
+                log::warn!("Win+E: cannot open File Explorer: {err}");
+            }
+        });
 }
 
 /// Presses and releases an unassigned key so releasing Win after Win+E doesn't open Start.
@@ -326,7 +346,7 @@ mod tests {
         assert_eq!(sent, 4);
         let got = rx.recv_timeout(std::time::Duration::from_secs(2));
         drop(hook);
-        assert!(got.is_ok(), "the hook should have taken Win+E");
+        got.expect("the hook should have taken Win+E").delivered();
         assert!(rx.try_recv().is_err(), "once, not per repeat or release");
         assert!(!E_TAKEN.load(Ordering::SeqCst), "the E release was seen");
     }

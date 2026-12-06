@@ -342,10 +342,11 @@ Nothing unless you ask. Installing the optional search service (with your approv
 with Windows, which keeps services under
 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\ArkeIndex`. Besides that, the only registry
 change is the optional "Open folders in Arke" setting, which registers Arke as the folder handler for your Windows account, only under
-`HKEY_CURRENT_USER\Software\Classes`: the `open` and `explore` verbs of `Folder` (so every folder
+`HKEY_CURRENT_USER\Software\Classes`: the `open` and `explore` verbs of `Folder`, `Directory` and `Drive` (so every folder
 the shell opens, "Show in folder" of browsers and editors included, starts Arke instead of File
-Explorer; whatever Arke can't show, such as Control Panel, is handed straight to Explorer) and, only
-with "Win+E and the File Explorer icon open Arke too", the Win+E handler. Whatever was there before
+Explorer; whatever Arke can't show, such as Control Panel, is handed straight to Explorer), and the
+Recycle Bin's open verb. The "Win+E and the File Explorer icon open Arke too" setting also registers
+the Win+E handler and This PC's open verb. Whatever was there before
 is saved to `%APPDATA%\Arke\folder-handler-backup.json` and put back exactly when you turn the
 setting off or run `arke --restore-explorer`. Programs running as administrator (Task Manager's
 "Open file location", for one) don't read per-user registrations, so turning the setting on also

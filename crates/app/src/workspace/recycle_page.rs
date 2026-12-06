@@ -26,6 +26,16 @@ pub(super) struct RecyclePage {
 }
 
 impl Workspace {
+    /// A native handoff needs the listing to finish while its destination page is still open.
+    pub(crate) fn recycle_takeover_ready(&self, cx: &App) -> Option<bool> {
+        let page = self
+            .pages
+            .recycle
+            .as_ref()
+            .filter(|p| self.shows(&p.owner))?;
+        page.view.read(cx).takeover_ready()
+    }
+
     /// Whether the active tab is showing the Recycle Bin.
     pub(super) fn recycle_open(&self) -> bool {
         self.pages

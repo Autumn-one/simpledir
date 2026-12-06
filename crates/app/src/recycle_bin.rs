@@ -547,6 +547,17 @@ impl RecycleBin {
     /// The page shows "Loading": the first listing hasn't ended, and has shown nothing yet. A
     /// listing after that (window activation) keeps "empty" or the error up until it has more to
     /// show, rather than flashing "Loading".
+    /// Whether a native Recycle Bin window can be closed for this view.
+    pub(crate) fn takeover_ready(&self) -> Option<bool> {
+        if self.error.is_some() {
+            return None;
+        }
+        if self.complete {
+            return Some(true);
+        }
+        self.listing.is_some().then_some(false)
+    }
+
     fn shows_loading(&self) -> bool {
         self.items.is_empty() && self.error.is_none() && !self.loaded
     }

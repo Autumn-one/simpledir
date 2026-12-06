@@ -40,6 +40,46 @@ pub(crate) fn answer_taken_over(
     services: &Services,
     request: platform::takeover::OpenRequest,
 ) {
+    if request.reply.is_disconnected() {
+        return;
+    }
+    if !request.early {
+        let Some(window) = open_taken_over_window(cx, services, &request) else {
+            let _ = request.reply.send(false);
+            return;
+        };
+        let Ok(view) = window.read(cx).map(|ws| ws.active_view().entity_id()) else {
+            let _ = request.reply.send(false);
+            return;
+        };
+        cx.spawn(async move |cx| {
+            while !request.reply.is_disconnected() {
+                let ready = cx.update(|cx| {
+                    let ws = window.read(cx).ok()?;
+                    let active = ws.active_view();
+                    if active.entity_id() != view {
+                        return None;
+                    }
+                    match &request.target {
+                        Target::Folder(folder) => {
+                            active.read(cx).takeover_ready(folder, &request.select)
+                        }
+                        Target::RecycleBin => ws.recycle_takeover_ready(cx),
+                        Target::Home => None,
+                    }
+                });
+                if ready != Some(false) {
+                    let _ = request.reply.send(ready == Some(true));
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(25))
+                    .await;
+            }
+        })
+        .detach();
+        return;
+    }
     if !request.unchecked {
         let opened = open_taken_over(cx, services, &request);
         let _ = request.reply.send(opened);
@@ -113,40 +153,48 @@ pub(crate) fn open_taken_over(
     services: &Services,
     request: &platform::takeover::OpenRequest,
 ) -> bool {
+    open_taken_over_window(cx, services, request).is_some()
+}
+
+fn open_taken_over_window(
+    cx: &mut App,
+    services: &Services,
+    request: &platform::takeover::OpenRequest,
+) -> Option<gpui::WindowHandle<Workspace>> {
     let explorer_thread = Some(request.explorer_thread);
-    if !request.early && merge_into_early_tab(cx, &request.target, &request.select, explorer_thread)
+    if !request.early
+        && let Some(window) =
+            merge_into_early_tab(cx, &request.target, &request.select, explorer_thread)
     {
-        return true;
+        return Some(window);
     }
-    let Some(window) = open_target_in(
+    let window = open_target_in(
         cx,
         services,
         request.target.clone(),
         &request.select,
         explorer_thread,
         None,
-    ) else {
-        return false;
-    };
+    )?;
     if request.early {
         let _ = window.update(cx, |workspace, _, cx| {
             workspace.mark_early(&request.target, cx);
         });
     }
-    true
+    Some(window)
 }
 
 /// A File Explorer window on `target` while a tab the early path opened still shows it (see
 /// [`open_taken_over`]): that tab comes forward, in whichever window it is, with `select` selected,
 /// and its mark is used up. With several, the newest mark wins: two quick launches of the same
 /// folder each get their own tab, and the window the second couldn't keep away goes to the
-/// second's. False when there is no such tab (closed, gone elsewhere, or used already).
+/// second's. Returns its window if that tab is still available.
 fn merge_into_early_tab(
     cx: &mut App,
     target: &Target,
     select: &[String],
     explorer_thread: Option<u32>,
-) -> bool {
+) -> Option<gpui::WindowHandle<Workspace>> {
     let select: Vec<Arc<str>> = select.iter().map(|n| Arc::from(n.as_str())).collect();
     let newest = {
         let app: &App = cx;
@@ -156,9 +204,7 @@ fn merge_into_early_tab(
             .filter_map(|w| Some((w, w.read(app).ok()?.early_mark(target, app)?)))
             .max_by_key(|&(_, mark)| mark)
     };
-    let Some((handle, _)) = newest else {
-        return false;
-    };
+    let (handle, _) = newest?;
     let merged = handle.update(cx, |workspace, window, cx| {
         let merged = workspace.merge_early(target, select, window, cx);
         if merged {
@@ -167,11 +213,11 @@ fn merge_into_early_tab(
         merged
     });
     if !matches!(merged, Ok(true)) {
-        return false;
+        return None;
     }
     log::info!("takeover: shown in the tab opened early for {target:?}");
     cx.activate(true);
-    true
+    Some(handle)
 }
 
 /// Shows a folder, Home or the Recycle Bin (with `select` selected) and brings it to the front: in

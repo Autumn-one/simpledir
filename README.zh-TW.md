@@ -286,9 +286,9 @@ Arke 透過 UI Automation 支援 Windows 的螢幕閱讀器（Narrator 和 NVDA 
 
 你沒要求就不會。安裝選用的搜尋服務時（需要你同意），Windows 會把它登錄在
 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\ArkeIndex`。除此之外，唯一會動到登錄檔的是選用的
-「用 Arke 開啟資料夾」：它把 Arke 登錄為你這個 Windows 帳戶的資料夾開啟程式，只寫 `HKEY_CURRENT_USER\Software\Classes` 底下：`Folder` 的 `open` 與 `explore` 動作
+「用 Arke 開啟資料夾」：它把 Arke 登錄為你這個 Windows 帳戶的資料夾開啟程式，只寫 `HKEY_CURRENT_USER\Software\Classes` 底下：`Folder`、`Directory` 和 `Drive` 的 `open` 與 `explore` 動作
 （shell 開任何資料夾都會啟動 Arke，包括瀏覽器、編輯器的「在資料夾中顯示」；Arke 不能顯示的，例如控制台，
-會直接交給檔案總管），以及打開「Win+E 和檔案總管圖示也開 Arke」時的 Win+E 處理程式。原本的內容會備份到
+會直接交給檔案總管），以及資源回收筒的開啟動作。打開「Win+E 和檔案總管圖示也開 Arke」時，還會登錄 Win+E 和「本機」的開啟入口。原本的內容會備份到
 `%APPDATA%\Arke\folder-handler-backup.json`，你關掉設定或執行 `arke --restore-explorer` 時原封不動放回去。
 對登錄無法涵蓋的情況（例如 `explorer.exe /select,...`），Arke 還是會在執行時留意新開的檔案總管視窗。
 有些電腦的 Windows 會把 Win+E 直接交給檔案總管、不經過登錄（Windows 從 2026 年底開始陸續推送這項改動），

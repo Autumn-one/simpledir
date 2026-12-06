@@ -41,9 +41,9 @@ const HOME: &str = "::{F874310E-B6B7-47DC-BC84-B9E6B38F5903}";
 /// Quick access (Windows 10).
 const QUICK_ACCESS: &str = "::{679F85CB-0220-4080-B29B-5540CC05AAB6}";
 /// This PC.
-const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
+pub(crate) const THIS_PC: &str = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// Recycle Bin.
-const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
+pub(crate) const RECYCLE_BIN: &str = "::{645FF040-5081-101B-9F08-00AA002F954E}";
 
 /// Folders Explorer shows from inside a file; Arke leaves these to Explorer.
 const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "cab"];
@@ -560,60 +560,86 @@ pub fn selected_names(folder: &Path, items: &[String]) -> Vec<String> {
 /// How long a "leave this one to Explorer" mark stays valid.
 pub const BYPASS_TTL: Duration = Duration::from_secs(10);
 
-/// Folders Arke itself just handed to Explorer ("Show in File Explorer"): the next Explorer window
-/// on each is left alone once, within [`BYPASS_TTL`].
+/// Explicit native opens, scoped to new windows and the exact requested selection.
 #[derive(Debug, Default)]
 pub struct Bypass {
-    entries: Vec<(PathBuf, Instant)>,
+    next: u64,
+    entries: Vec<NativeOpen>,
+}
+
+#[derive(Debug)]
+struct NativeOpen {
+    id: u64,
+    target: Target,
+    selected: Option<String>,
+    existing: std::collections::HashSet<isize>,
+    select_wait_until: Instant,
+    expires: Instant,
+}
+
+impl NativeOpen {
+    fn matches(&self, hwnd: isize, target: &Target) -> bool {
+        !self.existing.contains(&hwnd)
+            && match (&self.target, target) {
+                (Target::Folder(a), Target::Folder(b)) => crate::path::same(a, b),
+                (a, b) => a == b,
+            }
+    }
 }
 
 impl Bypass {
-    /// Marks the folder Explorer will show for `path`: the parent when Explorer selects `path`,
-    /// otherwise `path` itself.
-    pub fn add(&mut self, path: &Path, select: bool, now: Instant) {
-        let folder = if select {
-            path.parent().unwrap_or(path)
-        } else {
-            path
-        };
-        self.prune(now);
-        self.entries.push((folder.to_path_buf(), now + BYPASS_TTL));
+    /// Records a native launch. A failed launch can cancel just its own reservation.
+    pub fn add(
+        &mut self,
+        target: Target,
+        selected: Option<String>,
+        existing: std::collections::HashSet<isize>,
+        now: Instant,
+    ) -> u64 {
+        self.entries.retain(|entry| entry.expires > now);
+        self.next = self.next.wrapping_add(1);
+        let id = self.next;
+        self.entries.push(NativeOpen {
+            id,
+            target,
+            selected,
+            existing,
+            select_wait_until: now + Duration::from_millis(1500),
+            expires: now + BYPASS_TTL,
+        });
+        id
     }
 
-    /// Whether an Explorer window on `location` should be left alone; uses up the mark.
-    pub fn take(&mut self, location: &Path, now: Instant) -> bool {
-        self.prune(now);
-        let Some(ix) = self
-            .entries
-            .iter()
-            .position(|(folder, _)| crate::path::same(folder, location))
-        else {
-            return false;
-        };
-        self.entries.remove(ix);
-        true
+    /// Releases the reservation of a launch that failed.
+    pub fn cancel(&mut self, id: u64) {
+        self.entries.retain(|entry| entry.id != id);
     }
 
-    /// Whether there is a live mark for `location`, without using it up (the early path looks; the
-    /// watcher, which sees the window Arke asked for, takes it).
-    pub fn holds(&self, location: &Path, now: Instant) -> bool {
-        self.entries
-            .iter()
-            .any(|(folder, until)| *until > now && crate::path::same(folder, location))
+    /// Keep an early empty selection pending while Explorer applies a native reveal's selection.
+    pub fn awaiting_selection(&self, hwnd: isize, target: &Target, now: Instant) -> bool {
+        self.entries.iter().any(|entry| {
+            entry.selected.is_some() && entry.matches(hwnd, target) && now < entry.select_wait_until
+        })
     }
 
-    /// Number of live marks.
-    pub const fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Whether there are no marks.
-    pub const fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    fn prune(&mut self, now: Instant) {
-        self.entries.retain(|(_, until)| *until > now);
+    /// Do not consume an intent. Explorer can broker identical concurrent launches into its
+    /// own process, so any matching new window can use the same short-lived protection.
+    pub fn retains(
+        &mut self,
+        hwnd: isize,
+        target: &Target,
+        selected: &[String],
+        now: Instant,
+    ) -> bool {
+        self.entries.retain(|entry| entry.expires > now);
+        self.entries.iter().any(|entry| {
+            let same_selection = match (&entry.selected, selected) {
+                (None, []) => true,
+                (Some(expected), [observed]) => expected.eq_ignore_ascii_case(observed),
+                _ => false,
+            };
+            entry.matches(hwnd, target) && same_selection
+        })
     }
 }
 
@@ -665,6 +691,23 @@ mod tests {
 
     /// #470: a drive handed to File Explorer covers its root and every folder on it, not other
     /// drives; each request keeps it handed over, and it lapses after [`HANDOFF_TTL`] without one.
+    #[test]
+    fn native_reveal_matches_only_new_windows_with_its_selection() {
+        let now = Instant::now();
+        let mut bypass = Bypass::default();
+        let target = Target::Folder(PathBuf::from(r"C:\x"));
+        let id = bypass.add(target.clone(), Some("target.txt".into()), [1].into(), now);
+        assert!(!bypass.retains(1, &target, &["target.txt".into()], now));
+        assert!(!bypass.retains(2, &target, &["other.txt".into()], now));
+        assert!(bypass.retains(3, &target, &["TARGET.TXT".into()], now));
+        assert!(bypass.retains(4, &target, &["target.txt".into()], now));
+        bypass.cancel(id);
+        assert!(!bypass.retains(6, &target, &["target.txt".into()], now));
+        bypass.add(target.clone(), None, std::collections::HashSet::new(), now);
+        assert!(bypass.retains(7, &target, &[], now));
+        assert!(!bypass.retains(7, &target, &[], now + BYPASS_TTL));
+    }
+
     #[test]
     fn a_drive_handed_to_explorer_covers_its_folders_while_used() {
         let mut handoff = DriveHandoff::default();
@@ -932,22 +975,6 @@ mod tests {
             vec!["a.txt".to_string(), "b.txt".to_string()]
         );
         assert!(selected_names(Path::new(r"C:\t"), &[]).is_empty());
-    }
-
-    #[test]
-    fn bypass_is_used_once_and_expires() {
-        let t0 = Instant::now();
-        let mut bypass = Bypass::default();
-        bypass.add(Path::new(r"C:\t\a.txt"), true, t0);
-        bypass.add(Path::new(r"C:\x"), false, t0);
-        assert_eq!(bypass.len(), 2);
-        // Selecting a file opens its folder.
-        assert!(!bypass.take(Path::new(r"C:\t\a.txt"), t0));
-        assert!(bypass.take(Path::new(r"c:\T\"), t0));
-        assert!(!bypass.take(Path::new(r"C:\t"), t0), "used up");
-        // Expired marks don't count.
-        assert!(!bypass.take(Path::new(r"C:\x"), t0 + BYPASS_TTL));
-        assert!(bypass.is_empty());
     }
 
     #[expect(
@@ -1399,28 +1426,5 @@ mod tests {
         );
         assert_eq!(launched(r"D:\unknown"), None);
         assert_eq!(launched(r"/select,C:\dir\unknown.txt"), None);
-    }
-
-    #[test]
-    fn bypass_holds_without_using_up() {
-        let t0 = Instant::now();
-        let mut bypass = Bypass::default();
-        bypass.add(Path::new(r"C:\t\a.txt"), true, t0);
-        assert!(bypass.holds(Path::new(r"C:\T"), t0));
-        assert!(bypass.holds(Path::new(r"C:\t"), t0), "still there");
-        assert!(!bypass.holds(Path::new(r"C:\t\a.txt"), t0));
-        assert!(!bypass.holds(Path::new(r"C:\t"), t0 + BYPASS_TTL));
-        assert!(bypass.take(Path::new(r"C:\t"), t0));
-    }
-
-    #[test]
-    fn bypass_counts_repeated_reveals() {
-        let t0 = Instant::now();
-        let mut bypass = Bypass::default();
-        bypass.add(Path::new(r"C:\t"), false, t0);
-        bypass.add(Path::new(r"C:\t"), false, t0 + Duration::from_secs(1));
-        assert!(bypass.take(Path::new(r"C:\t"), t0 + Duration::from_secs(2)));
-        assert!(bypass.take(Path::new(r"C:\t"), t0 + Duration::from_secs(2)));
-        assert!(!bypass.take(Path::new(r"C:\t"), t0 + Duration::from_secs(2)));
     }
 }

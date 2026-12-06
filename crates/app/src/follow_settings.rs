@@ -243,13 +243,22 @@ pub(crate) fn follow_win_e_hook(
     if !forced && !platform::takeover::registration_allowed() {
         return;
     }
-    let (tx, rx) = flume::bounded::<()>(4);
+    let (tx, rx) = flume::bounded::<arke_platform::takeover::WinERequest>(4);
     let services = services.clone();
     cx.spawn(async move |cx| {
-        while rx.recv_async().await.is_ok() {
+        while let Ok(request) = rx.recv_async().await {
             // Like starting Arke: where Settings › "New windows open to" says, last tabs
             // included (#73); in single window mode, a tab there.
-            cx.update(|cx| open_fresh(cx, &services, Instant::now()));
+            let opened = cx.update(|cx| {
+                let settings = &settings::SettingsStore::global(cx).read(cx).settings;
+                settings.open_folders_in_arke
+                    && settings.win_e_opens_arke
+                    && settings.keep_running
+                    && open_fresh(cx, &services, Instant::now())
+            });
+            if opened {
+                request.delivered();
+            }
         }
     })
     .detach();

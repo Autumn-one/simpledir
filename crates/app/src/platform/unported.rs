@@ -106,7 +106,9 @@ pub(crate) mod takeover {
 
     impl KeyHook {
         /// Never starts: no key skips a registration here.
-        pub(crate) fn start(_tx: flume::Sender<()>) -> Option<Self> {
+        pub(crate) fn start(
+            _tx: flume::Sender<arke_platform::takeover::WinERequest>,
+        ) -> Option<Self> {
             None
         }
     }

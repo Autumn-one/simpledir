@@ -286,9 +286,9 @@ F6 和 Shift+F6 在各区域之间切换。部分对话框还没检查。
 
 你不要求就不会。安装可选的搜索服务时（需要你同意），Windows 会把它注册在
 `HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\ArkeIndex`。除此之外，唯一会改注册表的是可选的
-“用 Arke 打开文件夹”：它把 Arke 注册为你这个 Windows 账户的文件夹打开程序，只写 `HKEY_CURRENT_USER\Software\Classes` 下面：`Folder` 的 `open` 和 `explore` 操作
+“用 Arke 打开文件夹”：它把 Arke 注册为你这个 Windows 账户的文件夹打开程序，只写 `HKEY_CURRENT_USER\Software\Classes` 下面：`Folder`、`Directory` 和 `Drive` 的 `open` 和 `explore` 操作
 （shell 打开任何文件夹都会启动 Arke，包括浏览器、编辑器的“在文件夹中显示”；Arke 不能显示的，例如控制面板，
-会直接交给文件资源管理器），以及打开“Win+E 和文件资源管理器图标也打开 Arke”时的 Win+E 处理程序。原来的内容会备份到
+会直接交给文件资源管理器），以及回收站的打开操作。打开“Win+E 和文件资源管理器图标也打开 Arke”时，还会注册 Win+E 和「此电脑」的打开入口。原来的内容会备份到
 `%APPDATA%\Arke\folder-handler-backup.json`，你关掉设置或运行 `arke --restore-explorer` 时原样放回去。
 对注册表覆盖不到的情况（例如 `explorer.exe /select,...`），Arke 仍会在运行时留意新打开的资源管理器窗口。
 有些电脑的 Windows 会把 Win+E 直接交给文件资源管理器、不经过注册表（Windows 从 2026 年底开始陆续推送这项改动），

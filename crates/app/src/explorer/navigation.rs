@@ -732,6 +732,26 @@ impl Explorer {
         }
     }
 
+    /// A completed listing and its requested selection are the acknowledgement for Explorer.
+    /// `None` means the destination was abandoned or failed, and `Some(false)` means it is loading.
+    pub(crate) fn takeover_ready(&self, folder: &Path, names: &[String]) -> Option<bool> {
+        let same = |path: &Path| arke_core::path::same(path, folder);
+        if let Some(pending) = &self.pending {
+            return same(&pending.path).then_some(false);
+        }
+        let model = self.model.as_ref().filter(|model| same(&model.path))?;
+        if self.failed.is_some() || self.error.is_some() {
+            return None;
+        }
+        if !model.complete {
+            return Some(false);
+        }
+        names
+            .iter()
+            .all(|name| self.selection.contains(name))
+            .then_some(true)
+    }
+
     /// Selects `names` when this view shows (or is loading) `folder` ("Show in folder" arrives
     /// after the folder was opened). Returns whether it was this view's folder.
     pub(crate) fn select_in_folder(
