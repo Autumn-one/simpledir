@@ -4,7 +4,7 @@
 //! `explorer.exe /select,...` and any program that opens a File Explorer window directly. Folder
 //! opens through the shell (double click, Win+E, "Show in folder" of browsers and editors) go to Arke
 //! through the registration and never create an Explorer window. Windows that Arke itself sent to
-//! Explorer (`arke.exe` as the folder handler hands everything it can't show to `explorer.exe`) are
+//! Explorer (`simpledir.exe` as the folder handler hands everything it can't show to `explorer.exe`) are
 //! never taken back: both sides decide with the same `core::takeover::classify`.
 //!
 //! No registry and no injection: documented shell automation, plus one out-of-context WinEvent hook
@@ -266,13 +266,13 @@ impl WindowIdentity {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         let token = HANDLE(NEXT.fetch_add(1, Ordering::Relaxed) as *mut _);
         // SAFETY: the property stores an opaque value and is used only for equality.
-        unsafe { SetPropW(hwnd, windows::core::w!("Arke.Takeover"), Some(token)) }.ok()?;
+        unsafe { SetPropW(hwnd, windows::core::w!("simpledir.Takeover"), Some(token)) }.ok()?;
         Some(Self { hwnd, token })
     }
 
     fn matches(&self) -> bool {
         // SAFETY: GetPropW only inspects the named value.
-        unsafe { GetPropW(self.hwnd, windows::core::w!("Arke.Takeover")) == self.token }
+        unsafe { GetPropW(self.hwnd, windows::core::w!("simpledir.Takeover")) == self.token }
     }
 }
 
@@ -280,7 +280,7 @@ impl Drop for WindowIdentity {
     fn drop(&mut self) {
         if self.matches() {
             // SAFETY: this property belongs to this candidate.
-            let _ = unsafe { RemovePropW(self.hwnd, windows::core::w!("Arke.Takeover")) };
+            let _ = unsafe { RemovePropW(self.hwnd, windows::core::w!("simpledir.Takeover")) };
         }
     }
 }
@@ -1930,7 +1930,10 @@ mod tests {
         early.pending.push(p);
         let (p, local_reply) = pending(&local, t0);
         early.pending.push(p);
-        assert!(early.poll(t0 + EARLY_OPEN_TIMEOUT).is_empty(), "still waiting");
+        assert!(
+            early.poll(t0 + EARLY_OPEN_TIMEOUT).is_empty(),
+            "still waiting"
+        );
         let failed = early.poll(t0 + EARLY_OPEN_TIMEOUT + Duration::from_millis(1));
         assert_eq!(failed, vec![(network.clone(), vec!["a.txt".to_owned()])]);
         assert!(early.pending.is_empty());
