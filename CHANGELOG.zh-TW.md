@@ -2,6 +2,10 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.1 (2026-12-07)
+
+- 以 `main` 分支目前的程式碼重新建置 Windows x64 和 ARM64 安裝版及可攜版。
+
 ## 0.1.0 (2026-12-06)
 
 ### 新功能
