@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.0.1 (2026-12-06)
+
+### 变更
+
+- 首次从 Autumn-one/simpledir 发布。安装程序和应用内更新均使用本仓库的发行版，更新包使用本项目的签名密钥验证。
+
 ## 0.11.2 (2026-12-04)
 
 ### 修复

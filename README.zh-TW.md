@@ -6,8 +6,8 @@
 GPU 繪製，用 Rust 寫成，只有一個小小的執行檔。</p>
 
 <p align="center">
-  <a href="https://github.com/Koimsurai/Arke/releases"><img src="https://img.shields.io/github/v/release/Koimsurai/Arke?label=download" alt="最新版本"></a>
-  <a href="https://github.com/Koimsurai/Arke/actions/workflows/ci.yml"><img src="https://github.com/Koimsurai/Arke/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Autumn-one/simpledir/releases"><img src="https://img.shields.io/github/v/release/Autumn-one/simpledir?label=download" alt="最新版本"></a>
+  <a href="https://github.com/Autumn-one/simpledir/actions/workflows/ci.yml"><img src="https://github.com/Autumn-one/simpledir/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4" alt="Windows 10 與 11">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-blue" alt="AGPL-3.0"></a>
 </p>
@@ -183,7 +183,7 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
 
 ## 安裝
 
-到 [Releases](https://github.com/Koimsurai/Arke/releases) 下載。兩種下載是同一個 Arke，功能和更新方式都一樣，設定也都存在 `%APPDATA%\Arke`：
+到 [Releases](https://github.com/Autumn-one/simpledir/releases) 下載。兩種下載是同一個 Arke，功能和更新方式都一樣，設定也都存在 `%APPDATA%\Arke`：
 
 - **免安裝版** `arke-<版本>.exe`：只有一個執行檔，不用裝執行環境，放在哪個資料夾都能執行。
   它不會安裝任何東西，所以不在開始功能表，也不在「設定 › 應用程式」；要移除就用 設定 › 關於 ›
@@ -192,15 +192,6 @@ Arke 登上了[阮一峰《科技愛好者週刊》第 420 期](https://www.ruan
   使用者（Program Files）。它會加到開始功能表和「設定 › 應用程式」，從那裡就能解除安裝。
 
 ARM64 電腦請用檔名有 `-arm64` 的版本（`arke-<版本>-arm64.exe`、`arke-<版本>-arm64-setup.exe`）。
-
-用 [Scoop](https://scoop.sh) 安裝：
-
-```bash
-scoop bucket add arke https://github.com/Koimsurai/scoop-bucket
-scoop install arke/arke
-```
-
-之後由 Scoop 負責更新（`scoop update arke`），Arke 不會自己更新。
 
 目前還沒有程式碼簽章，第一次執行時 SmartScreen 可能會要你確認。透過 SignPath Foundation 的簽章
 正在申請中，見[程式碼簽章政策](#程式碼簽章政策)。
@@ -278,7 +269,7 @@ Arke 透過 UI Automation 支援 Windows 的螢幕閱讀器（Narrator 和 NVDA 
 視窗；F6 和 Shift+F6 在各區域之間切換。部分對話方塊還沒檢查。
 
 [鍵盤指南](docs/keyboard.md)（英文）依區域列出所有快速鍵。如果有地方無法操作或沒有被唸出來，
-請[開一個 issue](https://github.com/Koimsurai/Arke/issues)，並註明使用的螢幕閱讀器與版本。
+請[開一個 issue](https://github.com/Autumn-one/simpledir/issues)，並註明使用的螢幕閱讀器與版本。
 
 ## 常見問題
 
@@ -330,7 +321,7 @@ Arke 透過 UI Automation 支援 Windows 的螢幕閱讀器（Narrator 和 NVDA 
 
 目前還沒有程式碼簽章，新的未簽章執行檔在 SmartScreen 那裡沒有信譽。每個版本都附 SHA-256
 校驗碼，發行說明裡也有執行檔的 VirusTotal 掃描結果，你也隨時可以從原始碼自己建置。0.1.0 之後的版本可以用
-`gh attestation verify arke-<版本>.exe -R Koimsurai/Arke` 確認執行檔是由這個 repo 的發行流程建置的。
+`gh attestation verify arke-<版本>.exe -R Autumn-one/simpledir` 確認執行檔是由這個 repo 的發行流程建置的。
 
 有些防毒軟體會擋下每個新版本，直到你允許為止。如果更新後重新啟動時新版本被擋下，Arke 會換回你原本的版本
 並告訴你；在防毒軟體中允許 `arke.exe` 後再更新一次即可。
@@ -434,7 +425,7 @@ cargo lint                     # clippy，和 CI 一樣嚴格
 | `crates/notes` | 版本說明：changeset 格式與 changelog（「新功能」頁面和 xtask 共用） |
 | `tools/xtask` | 發版工具：changeset、升版、打包、發佈 |
 
-Arke 暫時不接受 PR，但非常歡迎用 [issue](https://github.com/Koimsurai/Arke/issues) 回報問題或提建議。
+Arke 暫時不接受 PR，但非常歡迎用 [issue](https://github.com/Autumn-one/simpledir/issues) 回報問題或提建議。
 開發慣例與發版流程見 [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ## 致謝
