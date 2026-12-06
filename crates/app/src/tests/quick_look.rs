@@ -167,6 +167,81 @@ fn quick_look_folder_click_ranges_and_copy_stay_inside_the_preview(cx: &mut Test
 }
 
 #[gpui::test]
+fn quick_look_folder_context_menu_uses_the_preview_selection(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = folder_preview(cx, Arc::clone(&shell), 4);
+    screen::connect(cx);
+    let menu_window = |cx: &mut VisualTestContext| {
+        view.update(cx, |v, _| {
+            v.context_menu
+                .open
+                .as_ref()
+                .and_then(|menu| menu.popup_for_test(0))
+                .expect("file menu opened")
+                .0
+        })
+    };
+    let right_click = |cx: &mut VisualTestContext, row| {
+        let at = cx.debug_bounds(row).expect("preview row").center();
+        cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+
+    click_drawn_with(cx, "ql-folder-row-0", Modifiers::none());
+    click_drawn_with(cx, "ql-folder-row-2", ctrl());
+    right_click(cx, "ql-folder-row-2");
+    assert_eq!(look_names(&view, cx), ["00.txt", "02.txt"]);
+    let paths = [
+        PathBuf::from(r"C:\q\sub\00.txt"),
+        PathBuf::from(r"C:\q\sub\02.txt"),
+    ];
+    wait_shell_in(
+        cx,
+        "Windows menu requested for the preview selection",
+        || !shell.system_menus.lock().is_empty(),
+    );
+    assert_eq!(*shell.system_menus.lock(), [paths.to_vec()]);
+    assert_eq!(
+        screen::Screen::read(cx)
+            .focused()
+            .expect("menu focus")
+            .role(),
+        "Menu"
+    );
+    let mut menu_cx = VisualTestContext::from_window(menu_window(cx), &cx.cx);
+    click_drawn(&mut menu_cx, "menu-action-Copy");
+    wait_shell_in(cx, "preview files copied from the menu", || {
+        shell.clipboard.lock().is_some()
+    });
+    let clipboard = shell.clipboard.lock().clone().expect("file clipboard").0;
+    assert!(!clipboard.cut);
+    assert_eq!(clipboard.paths, paths);
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["sub"]);
+
+    right_click(cx, "ql-folder-row-1");
+    assert_eq!(look_names(&view, cx), ["01.txt"]);
+    cx.simulate_keystrokes("escape");
+    assert!(menu_labels(&view, cx).is_none());
+    assert!(view.update(cx, |v, _| v.quick_look.open));
+
+    cx.simulate_keystrokes("shift-f10");
+    cx.run_until_parked();
+    let mut menu_cx = VisualTestContext::from_window(menu_window(cx), &cx.cx);
+    click_drawn(&mut menu_cx, "menu-action-Delete");
+    wait_until(cx, &view, "preview child recycled from the menu", |_| {
+        !shell.ops().is_empty()
+    });
+    assert_eq!(
+        shell.ops(),
+        [FileOp::Delete {
+            paths: vec![PathBuf::from(r"C:\q\sub\01.txt")],
+            recycle: true,
+        }]
+    );
+}
+
+#[gpui::test]
 fn quick_look_folder_marquee_crosses_rows_and_can_add_to_the_selection(cx: &mut TestAppContext) {
     let (view, cx) = folder_preview(cx, Arc::new(FakeShell::default()), 40);
     let row = |cx: &mut VisualTestContext, id| cx.debug_bounds(id).expect("row").center();

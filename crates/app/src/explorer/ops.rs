@@ -1189,6 +1189,32 @@ impl Explorer {
                     .collect()
             },
         );
+        self.put_targets_on_clipboard(targets, actual_parent, cut, cx);
+    }
+
+    pub(in crate::explorer) fn put_look_paths_on_clipboard(
+        &mut self,
+        paths: impl IntoIterator<Item = PathBuf>,
+        cut: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = paths.into_iter().map(|path| {
+            let name = path
+                .file_name()
+                .map_or_default(|name| name.to_string_lossy());
+            let name = Arc::from(name.as_ref());
+            (path, name)
+        });
+        self.put_targets_on_clipboard(targets.collect(), true, cut, cx);
+    }
+
+    fn put_targets_on_clipboard(
+        &self,
+        targets: Vec<(PathBuf, Arc<str>)>,
+        actual_parent: bool,
+        cut: bool,
+        cx: &mut Context<Self>,
+    ) {
         if targets.is_empty() {
             return;
         }
@@ -1497,11 +1523,8 @@ impl Explorer {
 
     fn delete(&mut self, recycle: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(items) = self.preview.read(cx).look_targets() {
-            if !items.is_empty() {
-                let paths = items.into_iter().map(|(path, _)| path).collect();
-                self.close_quick_look(cx);
-                self.delete_paths(paths, recycle, None, window, cx);
-            }
+            let paths = items.into_iter().map(|(path, _)| path).collect();
+            self.delete_look_paths(paths, recycle, window, cx);
             return;
         }
         let targets = self.selected_targets();
@@ -1512,6 +1535,19 @@ impl Explorer {
         let (paths, names): (Vec<_>, Vec<_>) = targets.into_iter().unzip();
         let reselect = (!self.search.mode).then_some((names, cursor));
         self.delete_paths(paths, recycle, reselect, window, cx);
+    }
+
+    pub(in crate::explorer) fn delete_look_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        recycle: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !paths.is_empty() {
+            self.close_quick_look(cx);
+            self.delete_paths(paths, recycle, None, window, cx);
+        }
     }
 
     /// Files let go on the Recycle Bin (`dnd.rs`): recycled, or deleted permanently, asking first

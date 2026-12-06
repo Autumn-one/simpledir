@@ -32,6 +32,7 @@ impl PreviewPane {
     pub(in crate::explorer) fn render_quick_look(
         &self,
         window: &Window,
+        announce_dialog: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let leaving = match &self.props.look_leaving {
@@ -75,7 +76,7 @@ impl PreviewPane {
             // a screen reader reads the card while it is open, and the item under the cursor
             // again once it closes (#795).
             .when(
-                leaving.is_none(),
+                leaving.is_none() && announce_dialog,
                 gpui::StatefulInteractiveElement::a11y_focus_override,
             )
             .w(size.width)

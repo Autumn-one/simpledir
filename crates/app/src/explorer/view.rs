@@ -162,11 +162,12 @@ fn accept_drops_into(
 impl Explorer {
     /// Floating layers over the list: path bar menus, context menu, Quick Look.
     fn render_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let menu_open = self.context_menu.open.is_some();
         [
             self.render_path_overlays(window, cx),
             self.render_context_menu(cx),
             self.preview
-                .update(cx, |p, cx| p.render_quick_look(window, cx)),
+                .update(cx, |p, cx| p.render_quick_look(window, !menu_open, cx)),
             self.render_confirm(window, cx),
             self.render_conflicts(window, cx),
         ]

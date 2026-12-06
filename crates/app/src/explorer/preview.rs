@@ -481,6 +481,7 @@ impl Explorer {
                 self.close_quick_look(cx);
                 self.open_files(paths.clone(), cx);
             }
+            PreviewEvent::OpenLookMenu(at) => self.open_look_menu(*at, window, cx),
             PreviewEvent::CopyPath { path, is_dir } => {
                 self.copy_paths(&[(path.clone(), *is_dir)]);
             }

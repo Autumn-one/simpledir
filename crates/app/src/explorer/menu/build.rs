@@ -84,7 +84,12 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let size = window.viewport_size();
-        self.open_context_menu(point(size.width / 2., size.height / 3.), window, cx);
+        let at = point(size.width / 2., size.height / 3.);
+        if self.preview.read(cx).look_folder_active() {
+            self.open_look_menu(at, window, cx);
+        } else {
+            self.open_context_menu(at, window, cx);
+        }
         // Opened from the keyboard: the access keys are underlined from the start.
         if let Some(menu) = self.context_menu.open.as_mut() {
             menu.cues = Cues::opened(true, menu.cues.shown());
@@ -154,6 +159,70 @@ impl Explorer {
         for event in early_events {
             self.handle_shell_menu_event(event, cx);
         }
+    }
+
+    pub(in crate::explorer) fn open_look_menu(
+        &mut self,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use MenuCommand as C;
+        let Some(items) = self
+            .preview
+            .read(cx)
+            .look_targets()
+            .filter(|items| !items.is_empty())
+        else {
+            return;
+        };
+        let targets: Vec<_> = items
+            .into_iter()
+            .map(|(path, entry)| (path, entry.is_dir_like()))
+            .collect();
+        let can_open = targets.len() == 1 || targets.iter().any(|(_, is_dir)| !is_dir);
+        let mut entries = vec![item_if(
+            can_open,
+            lab("open", t!("menu.open")),
+            None,
+            C::Open,
+        )];
+        if let [(_, false)] = targets.as_slice() {
+            entries.push(item(
+                lab("choose_app", t!("menu.choose_app")),
+                None,
+                C::ChooseApp,
+            ));
+        }
+        entries.extend([
+            item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
+            item(lab("props", t!("menu.properties")), None, C::Properties),
+            MenuEntry::Separator,
+            more_options(),
+            MenuEntry::Separator,
+            MenuEntry::Actions(vec![
+                action(lab("cut", t!("menu.cut")), C::Cut, true),
+                action(lab("copy", t!("menu.copy")), C::Copy, true),
+                action(lab("delete", t!("menu.delete")), C::Delete, true),
+            ]),
+        ]);
+        let settings = &SettingsStore::global(cx).read(cx).settings;
+        if let Some(ranks) = crate::menu_order::ranks(&settings.menu_order) {
+            entries =
+                crate::menu_order::arrange(entries, ranks, order_slot, || MenuEntry::Separator);
+        }
+        let entries = hide_entries(entries, &settings.menu_hidden);
+        let entries = if arke_core::remote::is_remote(&targets[0].0) {
+            remote_menu(entries)
+        } else {
+            entries
+        };
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        menu.from_quick_look = true;
+        self.prepare_shell_menu(&mut menu, window.modifiers().shift, cx);
+        window.focus(&menu.focus, cx);
+        self.release_shell_menu();
+        self.show_menu(menu, window, cx);
     }
 
     /// A right press on items: makes their menu now, reading the Windows menu while the button
@@ -292,6 +361,11 @@ impl Explorer {
             add_rows(&mut entries, self.dual_toggle_items());
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        self.prepare_shell_menu(&mut menu, extended, cx);
+        menu
+    }
+
+    fn prepare_shell_menu(&self, menu: &mut ContextMenu, extended: bool, cx: &mut Context<Self>) {
         // Shift held, as File Explorer: the Windows menu includes commands registered to show
         // only then (#272).
         menu.extended = extended;
@@ -300,12 +374,11 @@ impl Explorer {
             .iter()
             .position(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }));
         if menu.shell_slot.is_some() && self.services.shell.shell_menu_prefetch() {
-            self.request_shell_menu(&mut menu);
+            self.request_shell_menu(menu);
             if let Some(request) = menu.shell_request {
-                self.request_menu_parts(&mut menu, request, cx);
+                self.request_menu_parts(menu, request, cx);
             }
         }
-        menu
     }
 
     /// Shows `menu`, opened in `window`: its levels open in windows of their own owned by it

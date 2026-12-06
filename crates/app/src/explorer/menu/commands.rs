@@ -48,6 +48,7 @@ impl Explorer {
             return;
         };
         window.focus(&self.list_focus, cx);
+        let from_quick_look = menu.from_quick_look;
         let targets = menu.targets;
         let pending_drop = self.pending_drop.take();
         match command {
@@ -79,7 +80,12 @@ impl Explorer {
                     self.delete_dropped(drop.sources, command == C::DropRecycle, window, cx);
                 }
             }
-            C::Open => self.open_targets(&targets, cx),
+            C::Open => {
+                if from_quick_look {
+                    self.close_quick_look(cx);
+                }
+                self.open_targets(&targets, cx);
+            }
             C::OpenInNewTab => {
                 if let Some((path, true)) = targets.first().cloned() {
                     cx.emit(ExplorerEvent::OpenInNewTab {
@@ -96,10 +102,21 @@ impl Explorer {
                     }
                 }
             }
+            C::Cut | C::Copy if from_quick_look => self.put_look_paths_on_clipboard(
+                targets.into_iter().map(|(path, _)| path),
+                command == C::Cut,
+                cx,
+            ),
             C::Cut => self.cut_files(&CutFiles, window, cx),
             C::Copy => self.copy_files(&CopyFiles, window, cx),
             C::Paste => self.paste_files(&PasteFiles, window, cx),
             C::Rename => self.rename_file(&RenameFile, window, cx),
+            C::Delete | C::DeleteForever if from_quick_look => self.delete_look_paths(
+                targets.into_iter().map(|(path, _)| path).collect(),
+                command == C::Delete,
+                window,
+                cx,
+            ),
             C::Delete => self.delete_files(&DeleteFiles, window, cx),
             C::DeleteForever => self.delete_permanently(&DeletePermanently, window, cx),
             C::NewFolder => self.new_folder(&NewFolder, window, cx),

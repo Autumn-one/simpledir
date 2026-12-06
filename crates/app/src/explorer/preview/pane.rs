@@ -79,6 +79,8 @@ pub(crate) enum PreviewEvent {
     EnterSelecting { dir: PathBuf, name: Arc<str> },
     /// Open several files selected in a Quick Look folder.
     OpenLookFiles(Vec<PathBuf>),
+    /// Open a file menu for the selected children of a Quick Look folder.
+    OpenLookMenu(Point<Pixels>),
     /// Quick Look's previous or next button: the item before or after the cursor.
     Step { forward: bool },
     /// Quick Look's Close, or a click on the veil around it.

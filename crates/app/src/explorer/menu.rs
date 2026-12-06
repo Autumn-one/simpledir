@@ -666,6 +666,8 @@ pub(crate) struct ContextMenu {
     focus: FocusHandle,
     /// Menu targets and whether each is a folder (empty means the folder background).
     targets: Vec<(PathBuf, bool)>,
+    /// Opened on children of a folder in Quick Look.
+    from_quick_look: bool,
     /// "Show more options": Windows menu still held by the menu process.
     shell_session: Option<u64>,
     /// "Show more options" still loading: id of this request.
@@ -786,6 +788,7 @@ impl ContextMenu {
             action: 0,
             focus,
             targets,
+            from_quick_look: false,
             shell_session: None,
             shell_request: None,
             whole_partial: false,

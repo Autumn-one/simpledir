@@ -125,6 +125,14 @@ impl PreviewPane {
                     .when(selected, |d| d.bg(theme::list_selection(true)))
                     .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.look_folder_right_click(ix, e, cx);
+                        }),
+                    )
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                         this.look_folder_click(ix, e, cx);
                         cx.stop_propagation();
@@ -167,6 +175,21 @@ impl PreviewPane {
                 });
             }
         }
+        cx.notify();
+    }
+
+    fn look_folder_right_click(&mut self, ix: usize, e: &MouseDownEvent, cx: &mut Context<Self>) {
+        let Some(entries) = self.look_folder_entries().cloned() else {
+            return;
+        };
+        let Some(entry) = entries.get(ix) else {
+            return;
+        };
+        if !self.look_folder.selection.contains(&entry.name) {
+            self.look_folder.selection.select_only(&entries, ix);
+        }
+        self.look_folder.cancel_drag();
+        cx.emit(PreviewEvent::OpenLookMenu(e.position));
         cx.notify();
     }
 
