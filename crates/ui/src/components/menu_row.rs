@@ -2,14 +2,75 @@
 //! and a submenu arrow.
 
 use gpui::{
-    AnyElement, App, ClickEvent, Div, ElementId, SharedString, Stateful, StyleRefinement,
-    Transformation, Window, div, prelude::*, radians, svg,
+    AnyElement, App, ClickEvent, Div, ElementId, Pixels, SharedString, Stateful, StyleRefinement,
+    Transformation, Window, div, prelude::*, px, radians, svg,
 };
+use serde::{Deserialize, Serialize};
 
 use super::ClickHandler;
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::theme;
+
+/// The two appearances for file and folder context menus.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContextMenuStyle {
+    /// A square, compact menu with all commands in the list.
+    #[default]
+    Windows10,
+    /// A rounded menu with a separate strip for common commands.
+    Windows11,
+}
+
+impl ContextMenuStyle {
+    /// Space from the top edge to the first row, also used to align submenus.
+    pub fn top_inset(self) -> Pixels {
+        match self {
+            Self::Windows10 => theme::s_2() + px(1.),
+            Self::Windows11 => theme::s_4(),
+        }
+    }
+
+    /// Shape of an open menu level or its preview.
+    pub fn panel<T: Styled>(self, panel: T) -> T {
+        let mut shadow = theme::elev_menu();
+        let panel = panel.bg(theme::overlay()).py(self.top_inset());
+        let panel = match self {
+            Self::Windows10 => {
+                // A layout border would inset the canvas that measures the popup's hit area.
+                shadow.push(theme::inner_hairline(theme::line_strong()));
+                panel.px(px(1.))
+            }
+            Self::Windows11 => panel.rounded(theme::r_12()),
+        };
+        panel.shadow(shadow)
+    }
+
+    /// Size and shape shared by interactive rows and the preview.
+    pub fn row<T: Styled>(self, row: T) -> T {
+        match self {
+            Self::Windows10 => row.h(theme::h_ctl_xs()),
+            Self::Windows11 => row
+                .h(theme::h_ctl_md())
+                .mx(theme::s_4())
+                .rounded(theme::r_8()),
+        }
+        .px(theme::s_8())
+    }
+
+    /// A rule between groups of commands.
+    pub fn separator(self) -> Div {
+        div()
+            .h(px(1.))
+            .mx(theme::s_8())
+            .my(match self {
+                Self::Windows10 => theme::s_2(),
+                Self::Windows11 => theme::s_4(),
+            })
+            .bg(theme::line())
+    }
+}
 
 /// What a row runs when the pointer enters (`true`) or leaves it.
 type HoverHandler = Box<dyn Fn(&bool, &mut Window, &mut App) + 'static>;

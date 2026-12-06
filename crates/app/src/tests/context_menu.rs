@@ -349,19 +349,13 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
         "{labels:?}"
     );
     assert!(labels.contains(&t!("menu.extract_here").into_owned()));
-    // The bottom is a row of icon buttons (like the Windows 11 menu), with "Show more options"
-    // above it.
-    let icon_row = format!(
-        "[{} {} {} {}]",
-        t!("menu.cut"),
-        t!("menu.copy"),
-        t!("menu.rename"),
-        t!("menu.delete")
-    );
-    assert_eq!(labels.last(), Some(&icon_row));
-    assert!(
-        labels.contains(&format!("{} ›", t!("menu.more_options"))),
-        "{labels:?}"
+    // With the default style, common commands are separate rows and More options is last.
+    let commands =
+        ["menu.cut", "menu.copy", "menu.rename", "menu.delete"].map(|key| t!(key).into_owned());
+    assert!(labels.windows(commands.len()).any(|rows| rows == commands));
+    assert_eq!(
+        labels.last(),
+        Some(&format!("{} ›", t!("menu.more_options")))
     );
     assert!(
         labels.contains(&t!("menu.properties").into_owned()),
@@ -386,10 +380,9 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     let rename_enabled = view.update(cx, |v, _| {
         v.context_menu.open.as_ref().and_then(|m| {
             m.entries.iter().find_map(|e| match e {
-                crate::explorer::MenuEntryForTest::Actions(items) => items
-                    .iter()
-                    .find(|i| i.label == rename.as_str())
-                    .map(|i| i.enabled),
+                crate::explorer::MenuEntryForTest::Item(item) if item.label == rename.as_str() => {
+                    Some(item.enabled)
+                }
                 _ => None,
             })
         })
@@ -472,8 +465,7 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("escape");
 
     // Keyboard: Shift+F10 opens the menu; Down x6 then Enter runs the sixth enabled item (after
-    // "Add to shelf"). Cut, copy, rename and delete are in the icon row, and the keyboard uses
-    // their shortcuts.
+    // "Add to shelf").
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());

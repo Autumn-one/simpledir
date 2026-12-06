@@ -5,6 +5,7 @@
 use gpui::{Bounds, Modifiers, MouseButton, Pixels, point, px, size};
 
 use super::*;
+use crate::components::ContextMenuStyle;
 use crate::menu_order::{DEFAULT, moved};
 use crate::settings::{Settings, SettingsStore};
 use crate::shell::ShellMenuEntry;
@@ -75,6 +76,7 @@ fn the_new_entries_are_grouped_and_move_to_new_folder_can_be_hidden(cx: &mut Tes
     fs.insert_dir(r"C:\m", vec![dir("docs"), file("a.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
+    change(cx, |s| s.context_menu_style = ContextMenuStyle::Windows11);
     let new = format!("{} ›", t!("menu.new"));
     let move_to = t!("menu.move_to_new_folder").into_owned();
     let icons = |first: Option<String>| {
@@ -125,6 +127,33 @@ fn the_new_entries_are_grouped_and_move_to_new_folder_can_be_hidden(cx: &mut Tes
         assert!(!labels.contains(&move_to), "{labels:?}");
         cx.simulate_keystrokes("escape");
     }
+}
+
+#[gpui::test]
+fn context_menu_style_picker_updates_the_preview(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\m");
+    cx.simulate_resize(size(px(1400.), px(3000.)));
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+
+    settings_category(cx, &t!("settings.context_menu"));
+    refresh(cx);
+    let cut = drawn(cx, "menu-preview menu.cut");
+    assert!(cut.top() < drawn(cx, "menu-preview menu.copy").top());
+    assert_eq!(settings(cx).context_menu_style, ContextMenuStyle::Windows10);
+
+    settings_category(cx, &t!("settings.appearance"));
+    click_drawn(cx, "context-menu-style");
+    let popup = cx.update(|_, cx| crate::popup::open_popups(cx)[0]);
+    let mut popup_cx = VisualTestContext::from_window(*popup, &cx.cx);
+    click_drawn(&mut popup_cx, "context-menu-style-1");
+    assert_eq!(settings(cx).context_menu_style, ContextMenuStyle::Windows11);
+
+    settings_category(cx, &t!("settings.context_menu"));
+    refresh(cx);
+    assert!(cx.debug_bounds("menu-preview menu.cut").is_none());
 }
 
 /// Settings › Context menu: a row dragged onto another takes its place, the list and the
@@ -265,9 +294,9 @@ fn the_menu_follows_the_order_set_in_settings(cx: &mut TestAppContext) {
         1,
         "{labels:?}"
     );
-    assert!(
-        labels.last().is_some_and(|l| l.starts_with('[')),
-        "{labels:?}"
+    assert_eq!(
+        labels.last(),
+        Some(&format!("{} ›", t!("menu.more_options")))
     );
     cx.simulate_keystrokes("escape");
 

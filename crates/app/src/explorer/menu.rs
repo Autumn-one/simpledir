@@ -36,6 +36,7 @@ use gpui::{
 };
 
 use crate::assets::Icon;
+use crate::components::ContextMenuStyle;
 use crate::media::MenuIcon;
 use crate::shell::{Access, ShellMenuEntry};
 
@@ -332,6 +333,34 @@ fn decorate(entries: &mut [MenuEntry]) {
             _ => {}
         }
     }
+}
+
+/// A classic menu gives each command from the icon strip its own row. Keep a trailing
+/// "Show more options" section last so it can still be reached with Up from the first row.
+fn expand_menu_actions(entries: &mut Vec<MenuEntry>) {
+    let Some(at) = entries
+        .iter()
+        .position(|entry| matches!(entry, MenuEntry::Actions(_)))
+    else {
+        return;
+    };
+    let MenuEntry::Actions(actions) = entries.remove(at) else {
+        unreachable!("the entry at {at} was an action row");
+    };
+    let at = if matches!(
+        &entries[..at],
+        [
+            ..,
+            MenuEntry::Submenu { shell: true, .. },
+            MenuEntry::Separator
+        ]
+    ) {
+        entries.swap(at - 2, at - 1);
+        at - 2
+    } else {
+        at
+    };
+    entries.splice(at..at, actions.into_iter().map(MenuEntry::Item));
 }
 
 #[expect(
@@ -643,6 +672,7 @@ struct LevelPopup {
 )]
 pub(crate) struct ContextMenu {
     position: Point<Pixels>,
+    style: ContextMenuStyle,
     /// The window the menu belongs to; its levels are popups owned by it.
     owner: Option<AnyWindowHandle>,
     /// `position` on the screen (physical pixels), where the top level opens.
@@ -770,11 +800,17 @@ impl ContextMenu {
         mut entries: Vec<MenuEntry>,
         focus: FocusHandle,
         targets: Vec<(PathBuf, bool)>,
+        style: ContextMenuStyle,
     ) -> Self {
+        if style == ContextMenuStyle::Windows10 {
+            drop_shadowed_button_keys(&mut entries);
+            expand_menu_actions(&mut entries);
+        }
         // Every menu variant (single, multi, background) gets icons.
         decorate(&mut entries);
         Self {
             position,
+            style,
             owner: None,
             at: (0, 0),
             popups: Vec::new(),

@@ -14,6 +14,7 @@ use arke_core::sort::{SortColumn, SortSpec};
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 use serde::{Deserialize, Serialize};
 
+use crate::components::ContextMenuStyle;
 use crate::explorer::ViewMode;
 
 /// Debounce for coalescing consecutive changes into one write.
@@ -122,6 +123,7 @@ mod lenient {
         search_default,
         theme,
         dark_shade,
+        context_menu_style,
         accent,
         tint,
         material,
@@ -821,6 +823,8 @@ pub(crate) struct Settings {
     pub(crate) tab_layout: TabLayout,
     /// Opening a folder in a new tab switches to a tab already showing it instead.
     pub(crate) one_tab_per_folder: bool,
+    /// Double-clicking an unpinned tab closes it.
+    pub(crate) double_click_close_tab: bool,
     /// What Ctrl+T does (#90).
     #[serde(deserialize_with = "lenient::new_tab")]
     pub(crate) new_tab: NewTabAction,
@@ -873,6 +877,8 @@ pub(crate) struct Settings {
     /// Background of the dark theme.
     #[serde(deserialize_with = "lenient::dark_shade")]
     pub(crate) dark_shade: DarkShade,
+    #[serde(deserialize_with = "lenient::context_menu_style")]
+    pub(crate) context_menu_style: ContextMenuStyle,
     /// The sidebar is collapsed to a column of icons (Ctrl+B).
     pub(crate) sidebar_collapsed: bool,
     /// The collapsed sidebar opens over the content while the pointer rests on it (#122).
@@ -1127,6 +1133,7 @@ impl Default for Settings {
             recent: Vec::new(),
             tab_layout: TabLayout::default(),
             one_tab_per_folder: true,
+            double_click_close_tab: true,
             new_tab: NewTabAction::default(),
             last_tab: LastTabAction::default(),
             density: Density::default(),
@@ -1151,6 +1158,7 @@ impl Default for Settings {
             tint: Tint::default(),
             material: Material::default(),
             dark_shade: DarkShade::default(),
+            context_menu_style: ContextMenuStyle::default(),
             sidebar_collapsed: false,
             sidebar_peek: false,
             sidebar_follow: false,
@@ -2233,6 +2241,28 @@ mod tests {
         assert!(s.global_search && s.show_hidden);
     }
 
+    #[test]
+    fn context_menu_style_defaults_and_round_trips() {
+        let path = Path::new("settings.json");
+        let old = parse_settings(br#"{"show_hidden": true}"#, path).unwrap();
+        assert!(old.show_hidden);
+        assert_eq!(old.context_menu_style, ContextMenuStyle::Windows10);
+        let future = parse_settings(
+            br#"{"context_menu_style": "unknown", "show_hidden": true}"#,
+            path,
+        )
+        .unwrap();
+        assert!(future.show_hidden);
+        assert_eq!(future.context_menu_style, ContextMenuStyle::Windows10);
+        let saved = serde_json::to_vec(&Settings {
+            context_menu_style: ContextMenuStyle::Windows11,
+            ..old
+        })
+        .unwrap();
+        let read = parse_settings(&saved, path).unwrap();
+        assert_eq!(read.context_menu_style, ContextMenuStyle::Windows11);
+    }
+
     /// #499: "first", as 0.10 saved it, now means "before files" (File Explorer); "always_first" is
     /// the new choice, and each gives its own sort spec.
     #[test]
@@ -2805,6 +2835,7 @@ mod tests {
         s.remember(Path::new(r"C:\c"));
         s.remember(Path::new(r"C:\b"));
         s.density = Density::Compact;
+        s.double_click_close_tab = false;
         save(&path, &s).unwrap();
         assert_eq!(load(&path), Some(s.clone()));
         assert_eq!(
@@ -2822,7 +2853,8 @@ mod tests {
                 && old.show_thumbnails
                 && old.keep_running
                 && old.fast_recycle
-                && old.fast_copy,
+                && old.fast_copy
+                && old.double_click_close_tab,
             "new switches default to on"
         );
         assert!(

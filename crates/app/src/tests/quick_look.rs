@@ -210,7 +210,7 @@ fn quick_look_folder_context_menu_uses_the_preview_selection(cx: &mut TestAppCon
         "Menu"
     );
     let mut menu_cx = VisualTestContext::from_window(menu_window(cx), &cx.cx);
-    click_drawn(&mut menu_cx, "menu-action-Copy");
+    click_drawn(&mut menu_cx, "menu-command-Copy");
     wait_shell_in(cx, "preview files copied from the menu", || {
         shell.clipboard.lock().is_some()
     });
@@ -228,7 +228,7 @@ fn quick_look_folder_context_menu_uses_the_preview_selection(cx: &mut TestAppCon
     cx.simulate_keystrokes("shift-f10");
     cx.run_until_parked();
     let mut menu_cx = VisualTestContext::from_window(menu_window(cx), &cx.cx);
-    click_drawn(&mut menu_cx, "menu-action-Delete");
+    click_drawn(&mut menu_cx, "menu-command-Delete");
     wait_until(cx, &view, "preview child recycled from the menu", |_| {
         !shell.ops().is_empty()
     });

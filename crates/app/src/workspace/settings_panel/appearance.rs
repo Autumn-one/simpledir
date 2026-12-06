@@ -21,6 +21,7 @@ use super::tiles::{Held, THEME_TILE, look_tile, pick, radio_group, theme_tiles};
 use super::{Browse, Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::ContextMenuStyle;
 use crate::keynav::KeyStop as _;
 use crate::settings::{
     Accent, DarkShade, Density, Language, LastTabAction, Material, NewTabAction, Settings,
@@ -75,6 +76,21 @@ pub(super) fn draw(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Vec<AnyElem
         theme_body(s, &page.radios[0], keys(&page.radios[0])),
         cx,
     )];
+    appearance.push(card(
+        Icon::Menu,
+        t!("settings.context_menu_style"),
+        Some(t!("settings.context_menu_style_desc")),
+        choice(
+            "context-menu-style",
+            &[
+                (ContextMenuStyle::Windows10, Cow::Borrowed("Windows 10")),
+                (ContextMenuStyle::Windows11, Cow::Borrowed("Windows 11")),
+            ],
+            s.context_menu_style,
+            |st, v| st.context_menu_style = v,
+            ui,
+        ),
+    ));
     appearance.extend(material);
     appearance.extend([
         expander(
@@ -198,8 +214,7 @@ pub(super) fn accent_color(accent: Accent) -> u32 {
     chosen_accent(accent).unwrap_or(theme::ARKE_ACCENT)
 }
 
-/// Tabs: where they go, then lines under it for one tab per folder, what Ctrl+T and closing the
-/// last tab do (#90), and whether the collapsed sidebar opens on a rest, all in one card.
+/// Tab layout, opening and closing tabs, and sidebar behavior, all in one card.
 fn tabs_card(s: &Settings, ui: &Ui) -> AnyElement {
     div()
         .flex()
@@ -238,6 +253,12 @@ fn tabs_card(s: &Settings, ui: &Ui) -> AnyElement {
                 |st, v| st.new_tab = v,
                 ui,
             ),
+        ))
+        .child(sub_row(
+            t!("settings.double_click_close_tab"),
+            switch("double-click-close-tab", s.double_click_close_tab, |st| {
+                st.double_click_close_tab = !st.double_click_close_tab;
+            }),
         ))
         .child(sub_row(
             t!("settings.last_tab"),

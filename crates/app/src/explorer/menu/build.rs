@@ -16,6 +16,7 @@ use super::{
     open_with_list, placeholder,
 };
 use crate::assets::Icon;
+use crate::components::ContextMenuStyle;
 use crate::explorer::drop_policy::{Choice, Offers, Transfer};
 use crate::explorer::{Explorer, PendingDrop, ViewMode};
 use crate::settings::SettingsStore;
@@ -217,7 +218,8 @@ impl Explorer {
         } else {
             entries
         };
-        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        let style = settings.context_menu_style;
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, style);
         menu.from_quick_look = true;
         self.prepare_shell_menu(&mut menu, window.modifiers().shift, cx);
         window.focus(&menu.focus, cx);
@@ -303,11 +305,12 @@ impl Explorer {
             .map(|e| t!("menu.undo_op", op = t!(e.verb)).into_owned());
         let redo = crate::explorer::RedoStack::last(cx)
             .map(|e| t!("menu.redo_op", op = t!(e.verb)).into_owned());
-        let (hidden, order) = {
+        let (hidden, order, style) = {
             let settings = &SettingsStore::global(cx).read(cx).settings;
             (
                 settings.menu_hidden.clone(),
                 crate::menu_order::ranks(&settings.menu_order),
+                settings.context_menu_style,
             )
         };
         let apps = open_with_list(&SettingsStore::global(cx).read(cx).settings);
@@ -360,7 +363,7 @@ impl Explorer {
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
         }
-        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets);
+        let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, style);
         self.prepare_shell_menu(&mut menu, extended, cx);
         menu
     }
@@ -888,7 +891,13 @@ impl Explorer {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.release_shell_menu();
-        let menu = ContextMenu::new(position, entries, focus, vec![(here, true)]);
+        let menu = ContextMenu::new(
+            position,
+            entries,
+            focus,
+            vec![(here, true)],
+            ContextMenuStyle::Windows11,
+        );
         self.show_menu(menu, window, cx);
     }
 
@@ -938,7 +947,13 @@ impl Explorer {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.release_shell_menu();
-        let menu = ContextMenu::new(position, entries, focus, Vec::new());
+        let menu = ContextMenu::new(
+            position,
+            entries,
+            focus,
+            Vec::new(),
+            ContextMenuStyle::Windows11,
+        );
         self.show_menu(menu, window, cx);
     }
 
@@ -1013,7 +1028,13 @@ impl Explorer {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.release_shell_menu();
-        let mut menu = ContextMenu::new(position, entries, focus, Vec::new());
+        let mut menu = ContextMenu::new(
+            position,
+            entries,
+            focus,
+            Vec::new(),
+            ContextMenuStyle::Windows11,
+        );
         if matches!(offers, Offers::Transfers(_)) {
             self.request_drop_parts(&mut menu, &drop);
         }

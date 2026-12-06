@@ -1204,6 +1204,22 @@ settings.theme_desc:
   es: Claro, oscuro o el de Windows
   pt-BR: Claro, escuro ou seguir o Windows
   ja: ライト、ダーク、または Windows に合わせる
+settings.context_menu_style:
+  en: Context menu style
+  zh-TW: 右鍵選單風格
+  zh-CN: 右键菜单风格
+  de: Kontextmenüstil
+  es: Estilo del menú contextual
+  pt-BR: Estilo do menu de contexto
+  ja: 右クリックメニューのスタイル
+settings.context_menu_style_desc:
+  en: For files, folders, and empty space in a folder
+  zh-TW: 適用於檔案、資料夾與資料夾內的空白處
+  zh-CN: 适用于文件、文件夹和文件夹内的空白处
+  de: Für Dateien, Ordner und freie Flächen in Ordnern
+  es: Para archivos, carpetas y espacios vacíos de una carpeta
+  pt-BR: Para arquivos, pastas e áreas vazias de uma pasta
+  ja: ファイル、フォルダー、フォルダー内の空白部分に適用
 settings.theme_system:
   en: System
   zh-TW: "跟隨系統"
@@ -2900,6 +2916,14 @@ settings.new_tab_here:
   es: Nueva pestaña aquí
   pt-BR: Nova guia aqui
   ja: ここで新しいタブ
+settings.double_click_close_tab:
+  en: Double-click to close tabs
+  zh-TW: 按兩下關閉分頁
+  zh-CN: 双击关闭标签页
+  de: Registerkarten per Doppelklick schließen
+  es: Cerrar pestañas con doble clic
+  pt-BR: Fechar guias com clique duplo
+  ja: ダブルクリックでタブを閉じる
 settings.last_tab:
   en: When the last tab is closed
   zh-TW: 關閉最後一個分頁時

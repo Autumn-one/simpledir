@@ -6,7 +6,17 @@
 use gpui::{AnyWindowHandle, Bounds, Modifiers, MouseButton, point, px, size};
 
 use super::*;
+use crate::components::ContextMenuStyle;
 use crate::popup::{Monitor, ScreenRect};
+use crate::settings::SettingsStore;
+
+fn use_windows_11_menu(cx: &mut VisualTestContext) {
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |store, cx| {
+            store.update(|s| s.context_menu_style = ContextMenuStyle::Windows11, cx);
+        });
+    });
+}
 
 /// Moves the context menu's highlight to the row labelled `label` with ↓, as a keyboard user
 /// does, in the level the keys move in. Which row is highlighted is read the way a screen reader
@@ -143,7 +153,7 @@ fn a_row_clicked_in_the_menu_window_runs_in_the_main_window(cx: &mut TestAppCont
     let (popup, _) = level_popup(&view, cx, 0).unwrap();
     let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
     let rename = popup_cx
-        .debug_bounds("menu-action-Rename")
+        .debug_bounds("menu-command-Rename")
         .expect("Rename drawn in the menu window");
     press(&mut popup_cx, rename.center());
     assert!(
@@ -771,7 +781,7 @@ fn click_menu_delete(view: &Entity<Explorer>, cx: &mut VisualTestContext, modifi
     let (popup, _) = level_popup(view, cx, 0).unwrap();
     let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
     let at = popup_cx
-        .debug_bounds("menu-action-Delete")
+        .debug_bounds("menu-command-Delete")
         .expect("Delete drawn in the menu window")
         .center();
     popup_cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
@@ -981,6 +991,7 @@ fn icon_buttons_show_their_key_beside_the_icon_only_with_the_underlines(cx: &mut
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
+    use_windows_11_menu(cx);
     rust_i18n::set_locale("zh-TW");
     let labels: Vec<String> = ["menu.cut", "menu.copy", "menu.rename", "menu.delete"]
         .iter()
@@ -1000,7 +1011,7 @@ fn icon_buttons_show_their_key_beside_the_icon_only_with_the_underlines(cx: &mut
     );
     let (popup, _) = level_popup(&view, cx, 0).expect("the menu has a window");
     let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
-    let cut = drawn_in(&mut popup_cx, "menu-action-Cut").expect("Cut drawn");
+    let cut = drawn_in(&mut popup_cx, "menu-command-Cut").expect("Cut drawn");
     assert!(drawn_in(&mut popup_cx, "menu-action-key-Cut").is_none());
 
     // A key pressed shows the underlines: the keys come beside the icons, the text stays the label
@@ -1011,7 +1022,7 @@ fn icon_buttons_show_their_key_beside_the_icon_only_with_the_underlines(cx: &mut
         with([Some('T'), Some('C'), Some('M'), Some('D')])
     );
     let key = drawn_in(&mut popup_cx, "menu-action-key-Cut").expect("Cut's key drawn");
-    assert_eq!(drawn_in(&mut popup_cx, "menu-action-Cut"), Some(cut));
+    assert_eq!(drawn_in(&mut popup_cx, "menu-command-Cut"), Some(cut));
     assert!(
         key.is_contained_within(&cut),
         "the key is in the button: {key:?} {cut:?}"
@@ -1139,6 +1150,7 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
     fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
+    use_windows_11_menu(cx);
     cx.simulate_resize(size(px(700.), px(280.)));
     cx.run_until_parked();
     right_click(&view, cx, Some(0));
@@ -1159,7 +1171,9 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
         .expect("drawn");
     assert!(panel.bottom() <= viewport.height, "{panel:?} {viewport:?}");
     let buttons = |popup_cx: &mut VisualTestContext| {
-        popup_cx.debug_bounds("menu-action-Cut").expect("Cut drawn")
+        popup_cx
+            .debug_bounds("menu-command-Cut")
+            .expect("Cut drawn")
     };
     let cut = buttons(&mut popup_cx);
     assert!(
@@ -1392,6 +1406,7 @@ fn a_submenu_closes_when_the_pointer_rests_on_the_icon_row(cx: &mut TestAppConte
     fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
+    use_windows_11_menu(cx);
     right_click(&view, cx, Some(0));
     wait_until(cx, &view, "more options loaded", |v| {
         v.context_menu
@@ -1423,7 +1438,7 @@ fn a_submenu_closes_when_the_pointer_rests_on_the_icon_row(cx: &mut TestAppConte
     assert_eq!(cues_and_depth(&view, cx).map(|c| c.1), Some(1), "opens");
 
     let button = popup_cx
-        .debug_bounds("menu-action-Cut")
+        .debug_bounds("menu-command-Cut")
         .expect("Cut drawn")
         .center();
     popup_cx.simulate_mouse_move(button, None, Modifiers::none());
@@ -1698,11 +1713,12 @@ fn a_press_on_a_menus_shadow_acts_on_what_is_below(cx: &mut TestAppContext) {
     assert_menu_at(&view, cx, below, true, "the shadow over empty space");
     assert!(selected(&view, cx).is_empty());
 
-    // A left press on the shadow closes it and selects the row below, as a press outside does
-    // (nothing was selected on empty space).
+    // Open by the first row again so the shadow is beside another row even when the short folder
+    // menu fits below the pointer. A left press there closes the menu and selects that row.
+    right_press(cx, rows.at(x, 0.5));
     press_on_shadow(&view, cx, MouseButton::Left, rows.row);
     assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
-    assert_eq!(selected(&view, cx).len(), 1, "the row below is selected");
+    assert_eq!(selected(&view, cx), [names[1].clone()]);
 }
 
 /// #600: the tab menu and the file list's menu take each other's place on a right click, as the
@@ -1768,6 +1784,7 @@ fn the_arrow_keys_reach_the_icon_row_from_below_the_last_row(cx: &mut TestAppCon
     let shell = Arc::new(FakeShell::default());
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
+    use_windows_11_menu(cx);
     cx.simulate_keystrokes("down shift-f10");
     cx.run_until_parked();
     let after = |cx: &mut VisualTestContext, keys: &str| {

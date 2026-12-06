@@ -40,7 +40,7 @@ pub use field::{field, field_frame, search_field, search_frame};
 pub use icon_button::{IconButton, IconButtonSize};
 pub use keycap::Keycap;
 pub use link::Link;
-pub use menu_row::MenuRow;
+pub use menu_row::{ContextMenuStyle, MenuRow};
 pub use segmented::{Segmented, segment, segment_radius};
 pub use switch::Switch;
 pub use toggle::Toggle;

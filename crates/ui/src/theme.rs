@@ -1634,7 +1634,7 @@ fn hairline(color: Rgba) -> BoxShadow {
 }
 
 /// A 1 px ring just inside the element, over its background (but under its children).
-fn inner_hairline(color: Rgba) -> BoxShadow {
+pub(crate) fn inner_hairline(color: Rgba) -> BoxShadow {
     BoxShadow {
         inset: true,
         ..hairline(color)

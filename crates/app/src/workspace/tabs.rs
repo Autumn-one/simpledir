@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use arke_core::NavKind;
-use gpui::{App, Context, Focusable, KeyDownEvent, Window};
+use gpui::{App, ClickEvent, Context, Focusable, KeyDownEvent, Window};
 
 use super::{CloseTab, NewTab, NewWindow, NextTab, PrevTab, ReopenClosedTab, Tab, Workspace, home};
+use crate::press_guard::is_double_click;
 use crate::settings::SettingsStore;
 
 /// Closed tabs remembered for Ctrl+Shift+T.
@@ -265,6 +266,30 @@ impl Workspace {
             .page_focus(cx)
             .unwrap_or_else(|| self.active_view().read(cx).focus_handle(cx));
         window.focus(&focus, cx);
+    }
+
+    pub(super) fn click_tab(
+        &mut self,
+        ix: usize,
+        pane: Option<usize>,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(event, ClickEvent::Mouse(_))
+            && is_double_click(event.click_count())
+            && self.tabs.get(ix).is_some_and(|tab| !tab.pinned)
+            && SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .double_click_close_tab
+        {
+            self.close_tab(ix, window, cx);
+        } else if let Some(pane) = pane {
+            self.activate_pane(ix, pane, window, cx);
+        } else {
+            self.activate(ix, window, cx);
+        }
     }
 
     /// Closes a tab (both panes in dual pane). Closing the last tab closes the window.

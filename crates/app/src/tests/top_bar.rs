@@ -1176,14 +1176,12 @@ fn the_folded_selection_opens_from_the_keyboard(cx: &mut TestAppContext) {
                 .map(crate::explorer::ContextMenuForTest::labels)
         })
         .expect("Enter on ⋯ opens the selection's menu");
-    let row = format!(
-        "[{} {} {} {}]",
-        t!("menu.cut"),
-        t!("menu.copy"),
-        t!("menu.rename"),
-        t!("menu.delete")
+    let commands =
+        ["menu.cut", "menu.copy", "menu.rename", "menu.delete"].map(|key| t!(key).into_owned());
+    assert!(
+        labels.windows(commands.len()).any(|rows| rows == commands),
+        "{labels:?}"
     );
-    assert!(labels.contains(&row), "{labels:?}");
 }
 
 /// A split pane in a small window has no room for any of the selection's buttons: they all fold

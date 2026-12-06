@@ -16,6 +16,7 @@ use rust_i18n::t;
 
 use super::settings_panel::{Browse, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
+use crate::components::ContextMenuStyle;
 use crate::menu_order::{self, Slot};
 use crate::reorder::Reorder;
 use crate::settings::{Settings, SettingsStore};
@@ -770,6 +771,14 @@ const fn preview_row(key: Option<&'static str>, icon: Icon, text: String) -> Pre
     }
 }
 
+const PREVIEW_ACTIONS: [(Icon, &str); 5] = [
+    (Icon::FolderPlus, "menu.new_folder"),
+    (Icon::Cut, "menu.cut"),
+    (Icon::Copy, "menu.copy"),
+    (Icon::Rename, "menu.rename"),
+    (Icon::Trash, "menu.delete"),
+];
+
 /// The folder context menu's rows in their built-in order, as `build_menu` makes them for one
 /// folder.
 fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
@@ -829,6 +838,7 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
 /// Preview of the folder context menu: same order and look as the real one, hidden entries
 /// omitted.
 fn preview_menu(s: &Settings) -> AnyElement {
+    let style = s.context_menu_style;
     let mut rows = preview_rows(s);
     // In the order dragged to, as `open_context_menu` applies it.
     if let Some(ranks) = menu_order::ranks(&s.menu_order) {
@@ -847,17 +857,6 @@ fn preview_menu(s: &Settings) -> AnyElement {
         {
             continue;
         }
-        // Pinned Windows commands go right above "More options", showing only the last path
-        // segment like the real menu; a whole submenu as one (#88).
-        if row.as_ref().is_some_and(|r| r.key == Some("more_options")) {
-            for pin in &s.menu_pinned {
-                let name = pin.rsplit(" › ").next().unwrap_or(pin).to_string();
-                kept.push(Some(PreviewRow {
-                    submenu: crate::explorer::pin_is_submenu(pin),
-                    ..preview_row(None, Icon::Pin, name)
-                }));
-            }
-        }
         // No leading or repeated separators.
         if row.is_none() && kept.last().is_none_or(Option::is_none) {
             continue;
@@ -867,27 +866,49 @@ fn preview_menu(s: &Settings) -> AnyElement {
     while kept.last().is_some_and(Option::is_none) {
         kept.pop();
     }
-    div()
-        .py(theme::s_4())
-        .rounded(theme::r_12())
-        .bg(theme::overlay())
-        .shadow(theme::elev_2())
-        .border_1()
-        .border_color(theme::line())
-        .children(kept.into_iter().map(preview_item))
-        .child(preview_actions())
+    let is_more_options =
+        |row: &Option<PreviewRow>| row.as_ref().is_some_and(|r| r.key == Some("more_options"));
+    if style == ContextMenuStyle::Windows10 {
+        let at = if kept.last().is_some_and(is_more_options) {
+            let at = kept.len() - 1;
+            kept.insert(at, None);
+            at
+        } else {
+            kept.push(None);
+            kept.len()
+        };
+        kept.splice(
+            at..at,
+            PREVIEW_ACTIONS
+                .map(|(icon, key)| Some(preview_row(Some(key), icon, t!(key).into_owned()))),
+        );
+    }
+    // Pinned Windows commands go right above "More options" and keep their place when it moves.
+    if let Some(at) = kept.iter().position(is_more_options) {
+        kept.splice(
+            at..at,
+            s.menu_pinned.iter().map(|pin| {
+                let name = pin.rsplit(" › ").next().unwrap_or(pin).to_owned();
+                Some(PreviewRow {
+                    submenu: crate::explorer::pin_is_submenu(pin),
+                    ..preview_row(None, Icon::Pin, name)
+                })
+            }),
+        );
+    }
+    style
+        .panel(div())
+        .children(kept.into_iter().map(|row| preview_item(row, style)))
+        .when(style == ContextMenuStyle::Windows11, |d| {
+            d.child(preview_actions())
+        })
         .into_any_element()
 }
 
 /// One row of the preview, or a separator.
-fn preview_item(row: Option<PreviewRow>) -> AnyElement {
+fn preview_item(row: Option<PreviewRow>, style: ContextMenuStyle) -> AnyElement {
     let Some(row) = row else {
-        return div()
-            .my(theme::s_4())
-            .mx(theme::s_8())
-            .h(px(1.))
-            .bg(theme::line())
-            .into_any_element();
+        return style.separator().into_any_element();
     };
     let key = row.key;
     let mark = div()
@@ -899,17 +920,14 @@ fn preview_item(row: Option<PreviewRow>) -> AnyElement {
                 .size(theme::icon_sm())
                 .text_color(theme::text_muted())
         }));
-    div()
+    style
+        .row(div())
         .when_some(key, |d, key| {
             d.debug_selector(move || format!("menu-preview {key}"))
         })
-        .h(crate::theme::scaled_px(30.))
-        .mx(theme::s_4())
-        .px(theme::s_8())
         .flex()
         .items_center()
         .gap(theme::s_8())
-        .rounded(theme::r_4())
         .text_size(theme::fs_12())
         .child(mark)
         .child(
@@ -932,13 +950,6 @@ fn preview_item(row: Option<PreviewRow>) -> AnyElement {
 
 /// The icon button row at the bottom (new folder, cut, copy, rename, delete), always shown.
 fn preview_actions() -> AnyElement {
-    let icons = [
-        Icon::FolderPlus,
-        Icon::Cut,
-        Icon::Copy,
-        Icon::Rename,
-        Icon::Trash,
-    ];
     div()
         .mt(theme::s_4())
         .mx(theme::s_4())
@@ -947,7 +958,7 @@ fn preview_actions() -> AnyElement {
         .border_color(theme::line())
         .flex()
         .justify_around()
-        .children(icons.map(|i| {
+        .children(PREVIEW_ACTIONS.map(|(icon, _)| {
             div()
                 .size(crate::theme::scaled_px(28.))
                 .flex()
@@ -955,7 +966,7 @@ fn preview_actions() -> AnyElement {
                 .justify_center()
                 .child(
                     svg()
-                        .path(i.path())
+                        .path(icon.path())
                         .size(theme::icon_sm())
                         .text_color(theme::text_muted()),
                 )

@@ -225,6 +225,7 @@ mod tests {
             ],
             focus,
             Vec::new(),
+            crate::components::ContextMenuStyle::Windows11,
         );
         menu.highlighted = Some(3);
         menu.add_drop_rows(2, vec![row("Last")]);

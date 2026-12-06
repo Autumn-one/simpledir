@@ -138,9 +138,9 @@ impl Sidebar {
                     .when(active_pane == Some(pane), |d| d.bg(theme::signal_wash()))
                     .child(kind_icon(FileKind::Folder, theme::icon()))
                     .child(div().min_w_0().truncate().child(title))
-                    .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                    .on_click(self.on_window(move |this, event: &ClickEvent, window, cx| {
                         cx.stop_propagation();
-                        this.activate_pane(ix, pane, window, cx);
+                        this.click_tab(ix, Some(pane), event, window, cx);
                     }))
                     .into_any_element()
             })
@@ -276,8 +276,8 @@ impl Sidebar {
                 d.children(place.spring_bar(cx)).drop_target(place)
             })
             // A tab let go over the tabs: its slot takes it (`Self::tab_drag_shell`).
-            .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
-                this.activate(ix, window, cx);
+            .on_click(self.on_window(move |this, event: &ClickEvent, window, cx| {
+                this.click_tab(ix, None, event, window, cx);
             }))
             .on_mouse_down(
                 MouseButton::Middle,

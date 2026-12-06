@@ -15,6 +15,7 @@ use super::access::{Cues, button_key, button_text_access, click_command, drawn_t
 use super::{ContextMenu, LEVEL_STRIDE, LevelPopup, MenuCommand, MenuEntry, MenuItem};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::components::ContextMenuStyle;
 use crate::explorer::Explorer;
 use crate::media::MenuIcon;
 use crate::settings::SettingsStore;
@@ -186,7 +187,7 @@ impl Explorer {
                 crate::popup::Anchor::Beside {
                     parent: Rc::downgrade(&menu.popups[parent].state),
                     row: Rc::new(move || geometry.upgrade()?.borrow().rows.get(&key).copied()),
-                    pad: theme::s_4(),
+                    pad: menu.style.top_inset(),
                 }
             }
         };
@@ -309,24 +310,26 @@ impl Explorer {
         let geometry = Rc::clone(&menu.geometry);
         // A level taller than the screen is capped at `max_h`: its rows scroll, and the buttons
         // at its bottom stay in view under them. One that fits lays out as a plain stack.
-        div()
+        let classic = menu.style == ContextMenuStyle::Windows10;
+        let panel = div()
             .id(("context-menu", level))
             .role(gpui::Role::Menu)
             .when(level == 0, |d| d.aria_label(t!("a11y.context_menu")))
             .occlude()
-            .min_w(crate::theme::scaled_px(240.))
+            .min_w(crate::theme::scaled_px(if classic { 200. } else { 240. }))
             .max_w(crate::theme::scaled_px(420.))
             .max_h(max_h)
             .flex()
             .flex_col()
-            .py(theme::s_4())
-            .rounded(theme::r_12())
-            .bg(theme::overlay())
-            .shadow(theme::elev_menu())
             .ui_font()
-            .text_size(theme::fs_14())
+            .text_size(if classic {
+                theme::fs_13()
+            } else {
+                theme::fs_14()
+            })
             .text_color(theme::text())
-            .relative()
+            .relative();
+        menu.style.panel(panel)
             .child(
                 canvas(
                     move |bounds, _, _| {
@@ -371,7 +374,7 @@ impl Explorer {
                 let enabled = item.enabled;
                 div()
                     .id(("menu-action", ix))
-                    .debug_selector(move || format!("menu-action-{command:?}"))
+                    .debug_selector(move || format!("menu-command-{command:?}"))
                     .a11y_menu_item(item.label.clone(), enabled, false, lit == Some(ix))
                     .flex_1()
                     .py(theme::s_6())
@@ -520,12 +523,7 @@ impl Explorer {
             pin,
         }) = RowParts::of(entry)
         else {
-            return div()
-                .h(px(1.))
-                .my(theme::s_4())
-                .mx(theme::s_8())
-                .bg(theme::line())
-                .into_any_element();
+            return menu.style.separator().into_any_element();
         };
         let key = level * LEVEL_STRIDE + ix;
         let geometry = Rc::clone(&menu.geometry);
@@ -540,8 +538,11 @@ impl Explorer {
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
         let pin_button = pin.map(|pin| Self::pin_button(key, pin, pinned, group.clone(), cx));
-        div()
+        let row = div()
             .id(("menu-item", key))
+            .when_some(command, |d, command| {
+                d.debug_selector(move || format!("menu-command-{command:?}"))
+            })
             .a11y_menu_item(label.clone(), enabled, checked, highlighted)
             .when(submenu, |d| {
                 d.a11y_open_close(
@@ -550,16 +551,16 @@ impl Explorer {
                     move |this, _, cx| this.a11y_toggle_submenu(level, ix, cx),
                 )
             })
-            .when_some(shortcut, gpui::StatefulInteractiveElement::aria_keyshortcuts)
+            .when_some(
+                shortcut,
+                gpui::StatefulInteractiveElement::aria_keyshortcuts,
+            )
             .group(group)
             .relative()
-            .h(theme::h_ctl_sm() + theme::s_4())
-            .mx(theme::s_4())
-            .px(theme::s_8())
             .flex()
             .items_center()
-            .gap(theme::s_8())
-            .rounded(theme::r_8())
+            .gap(theme::s_8());
+        menu.style.row(row)
             .when(submenu, |d| {
                 d.child(
                     canvas(

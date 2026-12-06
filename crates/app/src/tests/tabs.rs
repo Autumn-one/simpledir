@@ -56,6 +56,76 @@ fn split_to(
 }
 
 #[gpui::test]
+fn double_click_closes_unpinned_tabs_when_enabled(cx: &mut TestAppContext) {
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+
+    let fs = FakeFs::new();
+    let [a, b, c] = [r"C:\a", r"C:\b", r"C:\c"];
+    for dir in [a, b, c] {
+        fs.insert_many(dir, 1);
+    }
+    let (ws, cx) = setup_workspace(cx, fs, a);
+    let first = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &first, "load", loaded(a));
+    open_tabs(&ws, cx, &[b, c]);
+
+    let double_click = |cx: &mut VisualTestContext, selector, on_left| {
+        settle(cx);
+        let bounds = cx.debug_bounds(selector).expect("tab drawn");
+        let at = if on_left {
+            point(bounds.left() + px(20.), bounds.center().y)
+        } else {
+            bounds.center()
+        };
+        for click_count in [1, 2] {
+            cx.simulate_event(MouseDownEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+                first_mouse: false,
+            });
+            cx.simulate_event(MouseUpEvent {
+                button: MouseButton::Left,
+                position: at,
+                modifiers: Modifiers::none(),
+                click_count,
+            });
+        }
+        cx.run_until_parked();
+    };
+    let paths = |cx: &mut VisualTestContext| ws.update(cx, |ws, cx| tab_paths(ws, cx));
+
+    double_click(cx, "tab-1", false);
+    assert_eq!(paths(cx), [Some(p(a)), Some(p(c))], "enabled by default");
+    ws.update(cx, |ws, cx| ws.toggle_pin(0, cx));
+    double_click(cx, "tab-0", false);
+    assert_eq!(paths(cx), [Some(p(a)), Some(p(c))], "pinned tab kept");
+    assert_eq!(active(&ws, cx), 0);
+
+    change(cx, |st| st.double_click_close_tab = false);
+    double_click(cx, "tab-1", false);
+    assert_eq!(paths(cx), [Some(p(a)), Some(p(c))], "switch is off");
+    assert_eq!(active(&ws, cx), 1, "click still selects the tab");
+
+    change(cx, |st| {
+        st.double_click_close_tab = true;
+        st.tab_layout = crate::settings::TabLayout::Horizontal;
+    });
+    split_to(&ws, cx, b);
+    double_click(cx, "tab-1", true);
+    assert_eq!(paths(cx), [Some(p(a))], "clicking a half closes the tab");
+
+    change(cx, |st| {
+        st.tab_layout = crate::settings::TabLayout::Vertical;
+        st.sidebar_collapsed = true;
+    });
+    open_tabs(&ws, cx, &[b]);
+    double_click(cx, "rail b", false);
+    assert_eq!(paths(cx), [Some(p(a))], "collapsed sidebar tab closed");
+}
+
+#[gpui::test]
 fn ctrl_tab_and_ctrl_shift_tab_cycle_in_tab_order_and_wrap(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     for dir in [r"C:\a", r"C:\b", r"C:\c"] {
