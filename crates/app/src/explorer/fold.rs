@@ -972,8 +972,8 @@ mod tests {
             }
         }
 
-        /// The path bar is squeezed exactly when the row can't leave it its share even with
-        /// everything else folded, and a room that holds the layout exactly isn't squeezed.
+        /// The path bar is squeezed exactly when no layout leaves its share. Folding can add a
+        /// more button that is wider than the items it replaces.
         #[test]
         fn squeezed_exactly_when_nothing_fits(
             parts in row(),
@@ -982,7 +982,9 @@ mod tests {
         ) {
             let room = f32::from(room);
             let layout = row_layout(room, share, &parts);
-            prop_assert_eq!(layout.squeezed, !parts.fits(&parts.folded(), share, room));
+            let fits = std::iter::successors(Some(parts.folded()), |&layout| roomier(&parts, layout))
+                .any(|layout| parts.fits(&layout, share, room));
+            prop_assert_eq!(layout.squeezed, !fits);
             if !layout.squeezed {
                 let (info, tools) = parts.widths(&layout);
                 let exact = info.ceil() + tools.ceil() + share;
