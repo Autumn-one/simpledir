@@ -2021,13 +2021,13 @@ menupref.blank:
   pt-BR: Em espaço vazio em uma pasta
   ja: フォルダーの空白部分
 menupref.more_note:
-  en: "Windows commands, plus additional file actions in Windows 10 style"
-  zh-TW: "Windows 命令，以及 Windows 10 風格中的其他檔案操作"
-  zh-CN: "Windows 命令，以及 Windows 10 风格中的其他文件操作"
-  de: Windows-Befehle und zusätzliche Dateiaktionen im Windows-10-Stil
-  es: Comandos de Windows y acciones adicionales de archivo en el estilo de Windows 10
-  pt-BR: Comandos do Windows e ações adicionais de arquivo no estilo do Windows 10
-  ja: Windows のコマンドと、Windows 10 スタイルの追加ファイル操作
+  en: "The original Windows menu"
+  zh-TW: "Windows 原本的右鍵選單"
+  zh-CN: "Windows 原来的右键菜单"
+  de: Das ursprüngliche Windows-Menü
+  es: El menú original de Windows
+  pt-BR: O menu original do Windows
+  ja: 元の Windows メニュー
 report.title:
   en: Report a problem
   zh-TW: 回報問題

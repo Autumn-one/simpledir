@@ -1,5 +1,6 @@
 //! GPUI tests for Windows submenus filled only when opened (`explorer/menu/lazy.rs`).
 
+use super::setup_windows_11_menu as setup;
 use super::*;
 use crate::shell::ShellMenuEntry;
 
@@ -55,6 +56,40 @@ fn wait_level(view: &Entity<Explorer>, cx: &mut VisualTestContext, at: usize, wa
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[gpui::test]
+fn a_windows_10_shell_submenu_opens_directly_from_the_main_menu(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    *shell.lazy_submenus.lock() = vec![(
+        "Give access to".into(),
+        vec![item(31, "Specific people...")],
+    )];
+    let (view, cx) = super::setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    wait_until(cx, &view, "load", loaded(r"C:\p"));
+    right_click(&view, cx, Some(0));
+    wait_until(cx, &view, "Windows commands", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
+    });
+    assert!(shell.submenus_filled.lock().is_empty());
+    assert!(
+        !level(&view, cx, 0)
+            .1
+            .contains(&format!("{} ›", t!("menu.more_options")))
+    );
+    super::popup_menus::highlight_row(cx, "Give access to");
+    cx.simulate_keystrokes("right");
+    wait_level(&view, cx, 1, &["Specific people...".into()]);
+    cx.simulate_keystrokes("enter");
+    wait_shell("invoke nested Windows command", || {
+        !shell.shell_invoked.lock().is_empty()
+    });
+    assert_eq!(shell.shell_invoked.lock()[0].1, 31);
 }
 
 /// A Windows submenu that is empty until it is opened ("Give access to") is kept, shows

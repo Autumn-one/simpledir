@@ -208,20 +208,18 @@ impl Explorer {
             ]),
         ]);
         let settings = &SettingsStore::global(cx).read(cx).settings;
-        if let Some(ranks) = crate::menu_order::ranks(&settings.menu_order) {
-            entries =
-                crate::menu_order::arrange(entries, ranks, order_slot, || MenuEntry::Separator);
-        }
-        let entries = hide_entries(entries, &settings.menu_hidden);
-        let entries = if arke_core::remote::is_remote(&targets[0].0) {
-            remote_menu(entries)
-        } else {
-            entries
-        };
         let style = settings.context_menu_style;
+        let entries = configure_entries(
+            entries,
+            style,
+            crate::menu_order::ranks(&settings.menu_order),
+            &settings.menu_hidden,
+        );
+        let local = !arke_core::remote::is_remote(&targets[0].0);
+        let entries = if local { entries } else { remote_menu(entries) };
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, style);
         menu.from_quick_look = true;
-        self.prepare_shell_menu(&mut menu, window.modifiers().shift, cx);
+        self.prepare_shell_menu(&mut menu, local, window.modifiers().shift, cx);
         window.focus(&menu.focus, cx);
         self.release_shell_menu();
         self.show_menu(menu, window, cx);
@@ -332,12 +330,7 @@ impl Explorer {
         if let Some(kept) = cloud {
             add_cloud_items(&mut entries, kept);
         }
-        // The order dragged to in Settings › Context menu (#263); the built-in one as built.
-        if let Some(ranks) = order {
-            entries =
-                crate::menu_order::arrange(entries, ranks, order_slot, || MenuEntry::Separator);
-        }
-        let entries = hide_entries(entries, &hidden);
+        let entries = configure_entries(entries, style, order, &hidden);
         let on_server = targets.first().map_or_else(
             || self.on_remote(),
             |(p, _)| arke_core::remote::is_remote(p),
@@ -363,15 +356,18 @@ impl Explorer {
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
         }
-        if style == ContextMenuStyle::Windows10 {
-            entries = fold_more_options(entries);
-        }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, style);
-        self.prepare_shell_menu(&mut menu, extended, cx);
+        self.prepare_shell_menu(&mut menu, !on_server, extended, cx);
         menu
     }
 
-    fn prepare_shell_menu(&self, menu: &mut ContextMenu, extended: bool, cx: &mut Context<Self>) {
+    fn prepare_shell_menu(
+        &self,
+        menu: &mut ContextMenu,
+        local: bool,
+        extended: bool,
+        cx: &mut Context<Self>,
+    ) {
         // Shift held, as File Explorer: the Windows menu includes commands registered to show
         // only then (#272).
         menu.extended = extended;
@@ -379,7 +375,8 @@ impl Explorer {
             .entries
             .iter()
             .position(|e| matches!(e, MenuEntry::Submenu { shell: true, .. }));
-        if menu.shell_slot.is_some() && self.services.shell.shell_menu_prefetch() {
+        let flat = menu.style == ContextMenuStyle::Windows10 && local;
+        if flat || (menu.shell_slot.is_some() && self.services.shell.shell_menu_prefetch()) {
             self.request_shell_menu(menu);
             if let Some(request) = menu.shell_request {
                 self.request_menu_parts(menu, request, cx);
@@ -1157,30 +1154,20 @@ fn hide_entries(entries: Vec<MenuEntry>, hidden: &[String]) -> Vec<MenuEntry> {
     out
 }
 
-/// Put the built-in commands before the Windows rows, so they can be used while Windows loads.
-fn fold_more_options(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    let is_more_options =
-        |entry: &MenuEntry| matches!(entry, MenuEntry::Submenu { shell: true, .. });
-    if !entries.iter().any(is_more_options) {
-        return entries;
+fn configure_entries(
+    mut entries: Vec<MenuEntry>,
+    style: ContextMenuStyle,
+    order: Option<crate::menu_order::Ranks>,
+    hidden: &[String],
+) -> Vec<MenuEntry> {
+    if style == ContextMenuStyle::Windows10 {
+        entries.retain(|entry| !matches!(entry, MenuEntry::Submenu { shell: true, .. }));
     }
-    let mut built_in: Vec<_> = entries
-        .extract_if(.., |entry| {
-            pref_key(entry).is_some_and(crate::menu_order::in_more_options)
-        })
-        .collect();
-    if built_in.is_empty() {
-        return entries;
+    // Apply the order dragged to in Settings › Context menu (#263).
+    if let Some(ranks) = order {
+        entries = crate::menu_order::arrange(entries, ranks, order_slot, || MenuEntry::Separator);
     }
-    if let Some(MenuEntry::Submenu { children, .. }) =
-        entries.iter_mut().find(|entry| is_more_options(entry))
-    {
-        decorate(&mut built_in);
-        built_in.push(MenuEntry::Separator);
-        built_in.append(children);
-        *children = built_in;
-    }
-    hide_entries(entries, &[])
+    hide_entries(entries, hidden)
 }
 
 /// Items for cloud folders: "Always keep on this device" (checked when all are, click again to

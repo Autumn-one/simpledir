@@ -10,7 +10,7 @@ use crate::components::ContextMenuStyle;
 use crate::popup::{Monitor, ScreenRect};
 use crate::settings::SettingsStore;
 
-fn use_windows_11_menu(cx: &mut VisualTestContext) {
+pub(super) fn use_windows_11_menu(cx: &mut VisualTestContext) {
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |store, cx| {
             store.update(|s| s.context_menu_style = ContextMenuStyle::Windows11, cx);
@@ -236,6 +236,7 @@ fn open_send_to(
     cx: &mut VisualTestContext,
     at: gpui::Point<gpui::Pixels>,
 ) -> Vec<ScreenRect> {
+    use_windows_11_menu(cx);
     open_menu_at(view, cx, at);
     wait_until(cx, view, "more options loaded", |v| {
         v.context_menu
@@ -1261,6 +1262,7 @@ fn a_menu_taller_than_the_screen_fits_on_it_and_every_row_can_be_reached(cx: &mu
 
 /// Right-clicks the first file and opens "Show more options", once it has loaded: level 1.
 fn open_more_options(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
+    use_windows_11_menu(cx);
     right_click(view, cx, Some(0));
     wait_until(cx, view, "more options loaded", |v| {
         v.context_menu
@@ -1469,12 +1471,11 @@ fn a_submenu_row_under_the_opening_pointer_waits_for_the_pointer_to_move(cx: &mu
             .as_ref()
             .is_some_and(|m| m.shell_state().0)
     });
-    let more = format!("{} ›", t!("menu.more_options"));
     let ix = menu_labels(&view, cx)
         .unwrap()
         .iter()
-        .position(|l| *l == more)
-        .expect("the menu has a 'more options' submenu row");
+        .position(|l| l == "Send to ›")
+        .expect("Send to is in the Windows 10 menu");
     let (popup, _) = level_popup(&view, cx, 0).expect("placed");
     let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
     let row = view
@@ -1708,7 +1709,7 @@ fn a_press_on_a_menus_shadow_acts_on_what_is_below(cx: &mut TestAppContext) {
     assert_menu_at(&view, cx, below, false, "the shadow over the third row");
     assert_eq!(selected(&view, cx), [names[2].clone()]);
 
-    // Just below the last row, still beside the compact file menu: the folder's menu.
+    // Just below the last file, still beside the menu: the folder's menu.
     let below = press_on_shadow(&view, cx, MouseButton::Right, rows.row * 3.75);
     assert_menu_at(&view, cx, below, true, "the shadow over empty space");
     assert!(selected(&view, cx).is_empty());

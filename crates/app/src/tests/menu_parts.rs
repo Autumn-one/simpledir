@@ -1,6 +1,7 @@
 //! GPUI tests for pinned Windows commands that don't wait for the whole Windows menu
 //! (`explorer/menu/parts.rs`, #129, #278).
 
+use super::setup_windows_11_menu as setup;
 use super::*;
 use crate::shell::ShellMenuEntry;
 use crate::shell::{HandlerKind, MenuHandler};

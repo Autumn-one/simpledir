@@ -509,6 +509,7 @@ pub(super) fn menu_section(
     REORDER.with(|r| r.frame(cx.has_active_drag()));
     let rows: Vec<AnyElement> = menu_order::resolve(&s.menu_order)
         .into_iter()
+        .filter(|key| *key != "more_options" || s.context_menu_style == ContextMenuStyle::Windows11)
         .filter_map(pref)
         .enumerate()
         .map(|(ix, pref)| pref_row(ix, pref, s))
@@ -548,8 +549,7 @@ pub(super) fn menu_section(
         .child(preview_menu(s));
     let changed = !s.menu_hidden.is_empty() || !s.menu_order.is_empty();
     let reset = changed.then(reset_button);
-    let pinned = pinned_card(s);
-    vec![
+    let mut cards = vec![
         div()
             .flex()
             .items_center()
@@ -573,9 +573,12 @@ pub(super) fn menu_section(
             .child(list)
             .child(preview)
             .into_any_element(),
-        pinned,
-        open_with_card(s, app_input, window, cx),
-    ]
+    ];
+    if s.context_menu_style == ContextMenuStyle::Windows11 {
+        cards.push(pinned_card(s));
+    }
+    cards.push(open_with_card(s, app_input, window, cx));
+    cards
 }
 
 /// Windows commands pinned to the main menu, each removable, dragged to reorder them. Pinning
@@ -840,6 +843,11 @@ fn preview_rows(s: &Settings) -> Vec<Option<PreviewRow>> {
 fn preview_menu(s: &Settings) -> AnyElement {
     let style = s.context_menu_style;
     let mut rows = preview_rows(s);
+    let is_more_options =
+        |row: &Option<PreviewRow>| row.as_ref().is_some_and(|r| r.key == Some("more_options"));
+    if style == ContextMenuStyle::Windows10 {
+        rows.retain(|row| !is_more_options(row));
+    }
     // In the order dragged to, as `open_context_menu` applies it.
     if let Some(ranks) = menu_order::ranks(&s.menu_order) {
         let slot = |row: &Option<PreviewRow>| match row {
@@ -848,11 +856,7 @@ fn preview_menu(s: &Settings) -> AnyElement {
         };
         rows = menu_order::arrange(rows, ranks, slot, || None);
     }
-    let compact = style == ContextMenuStyle::Windows10 && !hidden(s, "more_options");
-    let shown = |k: &str| {
-        menu_order::CORE.contains(&k)
-            || !(hidden(s, k) || compact && menu_order::in_more_options(k))
-    };
+    let shown = |k: &str| menu_order::CORE.contains(&k) || !hidden(s, k);
     let mut kept: Vec<Option<PreviewRow>> = Vec::new();
     for row in rows {
         if row
@@ -870,19 +874,9 @@ fn preview_menu(s: &Settings) -> AnyElement {
     while kept.last().is_some_and(Option::is_none) {
         kept.pop();
     }
-    let is_more_options =
-        |row: &Option<PreviewRow>| row.as_ref().is_some_and(|r| r.key == Some("more_options"));
     if style == ContextMenuStyle::Windows10 {
-        let at = if kept.last().is_some_and(is_more_options) {
-            let at = kept.len() - 1;
-            kept.insert(at, None);
-            at
-        } else {
-            kept.push(None);
-            kept.len()
-        };
-        kept.splice(
-            at..at,
+        kept.push(None);
+        kept.extend(
             PREVIEW_ACTIONS
                 .map(|(icon, key)| Some(preview_row(Some(key), icon, t!(key).into_owned()))),
         );

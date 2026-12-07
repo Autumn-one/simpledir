@@ -3,9 +3,9 @@
 use super::*;
 
 /// Background menu: "New text document" picks a unique name (number before the extension) and
-/// starts renaming. "Show more options" reads this folder's background menu.
+/// starts renaming. Windows' background commands join the Windows 10 menu at the top level.
 #[gpui::test]
-fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
+fn windows_10_background_menu_lists_shell_commands_and_can_create_a_file(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     let dir_path = Path::new(r"C:\t");
     let text_doc = t!("ops.new_text_file_name").into_owned();
@@ -44,11 +44,15 @@ fn background_menu_new_text_file_and_more_options(cx: &mut TestAppContext) {
         "the shortcut stays on New folder"
     );
     cx.simulate_keystrokes("left");
-    let more_options = format!("{} ›", t!("menu.more_options"));
-    assert_eq!(labels.last(), Some(&more_options));
-    wait_shell("background menu", || {
-        !shell.background_menus.lock().is_empty()
+    wait_until(cx, &view, "background commands", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
     });
+    let labels = menu_labels(&view, cx).unwrap();
+    assert!(labels.iter().any(|row| row == "Compress with 7-Zip"));
+    assert!(!labels.contains(&format!("{} ›", t!("menu.more_options"))));
     assert_eq!(shell.background_menus.lock()[0], [PathBuf::from(r"C:\t")]);
 
     run_command(&view, cx, MenuCommand::NewTextFile);
@@ -244,7 +248,7 @@ fn pinned_shell_commands_show_in_the_main_menu(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    let (view, cx) = setup_windows_11_menu(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     cx.update(|_, cx| {
         crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
@@ -299,10 +303,18 @@ fn pinned_shell_commands_show_in_the_main_menu(cx: &mut TestAppContext) {
     );
     // The "Show more options" submenu is still complete and opens.
     cx.simulate_keystrokes("up right");
-    let more = view.update(cx, |v, _| {
-        v.context_menu.open.as_ref().unwrap().labels_at(1)
-    });
-    assert!(more.ends_with(&["Compress with 7-Zip".into(), "—".into(), "Send to ›".into()]));
+    assert_eq!(
+        view.update(cx, |v, _| v
+            .context_menu
+            .open
+            .as_ref()
+            .map(|m| m.labels_at(1))),
+        Some(vec![
+            "Compress with 7-Zip".to_owned(),
+            "—".to_owned(),
+            "Send to ›".to_owned()
+        ])
+    );
     cx.simulate_keystrokes("left up enter");
     wait_shell("run pinned command", || {
         !shell.shell_invoked.lock().is_empty()
@@ -332,25 +344,20 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\c"));
     // Order: docs, a.txt, b.txt, pack.zip.
 
-    // Right-click an unselected archive: selects only it, with extraction under More options.
-    let (unblock, gate) = flume::unbounded();
-    *shell.menu_gate.lock() = Some(gate);
+    // Right-click an unselected archive: selects only it, and the menu offers extract.
     right_click(&view, cx, Some(3));
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["pack.zip"]);
     let labels = menu_labels(&view, cx).expect("menu should be open");
-    let extract = [
-        t!("menu.extract_to", name = "pack").into_owned(),
-        t!("menu.extract_here").into_owned(),
-    ];
-    assert!(extract.iter().all(|label| !labels.contains(label)));
-    // With the default style, common commands are separate rows and More options is last.
+    assert!(
+        labels.contains(&t!("menu.extract_to", name = "pack").into_owned()),
+        "{labels:?}"
+    );
+    assert!(labels.contains(&t!("menu.extract_here").into_owned()));
+    // Win10 has separate rows for the common commands and no "More options" wrapper.
     let commands =
         ["menu.cut", "menu.copy", "menu.rename", "menu.delete"].map(|key| t!(key).into_owned());
     assert!(labels.windows(commands.len()).any(|rows| rows == commands));
-    assert_eq!(
-        labels.last(),
-        Some(&format!("{} ›", t!("menu.more_options")))
-    );
+    assert!(!labels.contains(&format!("{} ›", t!("menu.more_options"))));
     assert!(
         labels.contains(&t!("menu.properties").into_owned()),
         "{labels:?}"
@@ -359,15 +366,8 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
         !labels.contains(&t!("menu.open_new_window").into_owned()),
         "files should not offer \"Open in new window\""
     );
-    cx.simulate_keystrokes("up right");
-    let more = view.update(cx, |v, _| {
-        v.context_menu.open.as_ref().unwrap().labels_at(1)
-    });
-    assert!(more.starts_with(&extract), "{more:?}");
-    assert_eq!(more.last(), Some(&t!("menu.loading").into_owned()));
-    *shell.menu_gate.lock() = None;
-    drop(unblock);
-    cx.simulate_keystrokes("escape escape");
+    // The menu has focus: Esc closes it.
+    cx.simulate_keystrokes("escape");
     assert!(menu_labels(&view, cx).is_none());
 
     // Right-click inside a multi-selection keeps it.
@@ -391,18 +391,17 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     // Multi-item rename is allowed ("name (1)", "name (2)", ...).
     assert_eq!(rename_enabled, Some(true));
 
-    // Copy as path (quoted, one per line) and "Show more options" (background thread).
+    // Copy as path (quoted, one per line).
     run_command(&view, cx, MenuCommand::CopyPath);
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
         Some("\"C:\\c\\a.txt\"\r\n\"C:\\c\\b.txt\"")
     );
-    // "Show more options": the Windows menu is read in the background on open and placed in the
-    // submenu (earlier menus were each read once too).
+    // Windows commands load into the same main menu on a background thread.
     right_click(&view, cx, Some(2));
     let shell_state = |v: &Explorer| v.context_menu.open.as_ref().map(|m| m.shell_state());
-    wait_until(cx, &view, "more options loaded", |v| {
+    wait_until(cx, &view, "Windows commands loaded", |v| {
         shell_state(v).is_some_and(|(loaded, _)| loaded)
     });
     // Reads from earlier right-clicks run in the background and may be recorded after this one, so
@@ -419,18 +418,21 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
             .as_ref()
             .map(|m| (m.depth(), m.labels_at(level)))
     };
-    cx.simulate_keystrokes("up right");
-    let (depth, more) = view.update(cx, |v, _| at(v, 1)).unwrap();
-    assert_eq!(depth, 1);
-    assert!(more.ends_with(&["Compress with 7-Zip".into(), "—".into(), "Send to ›".into()]));
+    let main = menu_labels(&view, cx).unwrap();
+    assert!(main.ends_with(&["Compress with 7-Zip".into(), "—".into(), "Send to ›".into()]));
+    assert!(!main.contains(&format!("{} ›", t!("menu.more_options"))));
+    assert_eq!(
+        main.iter().filter(|row| **row == t!("menu.copy")).count(),
+        1
+    );
     super::popup_menus::highlight_row(cx, "Send to");
     cx.simulate_keystrokes("right");
     assert_eq!(
-        view.update(cx, |v, _| at(v, 2)),
-        Some((2, vec!["Desktop".to_owned(), "Mail recipient".to_owned()]))
+        view.update(cx, |v, _| at(v, 1)),
+        Some((1, vec!["Desktop".to_owned(), "Mail recipient".to_owned()]))
     );
     cx.simulate_keystrokes("left");
-    assert_eq!(view.update(cx, |v, _| at(v, 1)).map(|(d, _)| d), Some(1));
+    assert_eq!(view.update(cx, |v, _| at(v, 0)).map(|(d, _)| d), Some(0));
     cx.simulate_keystrokes("right down enter");
     wait_shell("run Windows menu item", || {
         !shell.shell_invoked.lock().is_empty()
@@ -443,7 +445,7 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     );
     // Closed without a choice: the background menu is released.
     right_click(&view, cx, Some(2));
-    wait_until(cx, &view, "more options loaded", |v| {
+    wait_until(cx, &view, "Windows commands loaded", |v| {
         shell_state(v).is_some_and(|(loaded, _)| loaded)
     });
     let session = view.update(cx, |v, _| shell_state(v)).unwrap().1.unwrap();
@@ -458,12 +460,12 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     assert_eq!(labels.first(), Some(&format!("{} ›", t!("menu.new"))));
     cx.simulate_keystrokes("escape");
 
-    // Keyboard: Shift+F10 opens the menu; Copy as path is still on the main menu.
+    // Keyboard: Shift+F10 opens the menu; Down x6 then Enter runs the sixth enabled item (after
+    // "Add to shelf").
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());
-    super::popup_menus::highlight_row(cx, &t!("menu.copy_path"));
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("down down down down down down enter");
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
@@ -479,7 +481,7 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
     use crate::settings::SettingsStore;
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\m", vec![dir("docs"), file("pack.zip", 1)]);
-    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
+    let (view, cx) = setup_windows_11_menu(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
     let new_tab = t!("menu.open_in_new_tab").into_owned();
     let compress = before_mark(&t!("menu.compress", name = MARK));
@@ -488,19 +490,14 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
     let before = menu_labels(&view, cx).unwrap();
     assert!(before.contains(&new_tab), "{before:?}");
     assert!(
+        before.iter().any(|l| l.starts_with(compress.as_str())),
+        "{before:?}"
+    );
+    assert!(
         before.iter().any(|l| l.starts_with(more_options.as_str())),
         "{before:?}"
     );
-    super::popup_menus::highlight_row(cx, &more_options);
-    cx.simulate_keystrokes("right");
-    let more = view.update(cx, |v, _| {
-        v.context_menu.open.as_ref().unwrap().labels_at(1)
-    });
-    assert!(
-        more.iter().any(|l| l.starts_with(compress.as_str())),
-        "{more:?}"
-    );
-    cx.simulate_keystrokes("escape escape");
+    cx.simulate_keystrokes("escape");
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -525,10 +522,6 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
         "{after:?}"
     );
     assert!(after.iter().any(|l| *l == t!("menu.open")), "{after:?}");
-    assert!(
-        after.contains(&t!("menu.add_to_shelf").into_owned()),
-        "{after:?}"
-    );
     // Extract also falls under "compress and extract".
     cx.simulate_keystrokes("escape");
     right_click(&view, cx, Some(1));

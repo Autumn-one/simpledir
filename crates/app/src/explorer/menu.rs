@@ -4,7 +4,7 @@
 //! the Shell. In parallel a separate process (`shell_host.rs`, the only place third-party shell
 //! extensions get loaded) reads the Windows context menu. Its items land in the "Show more
 //! options" submenu with icons and nested submenus, and a chosen item is sent back to that
-//! process to run. No native Windows menu is ever shown.
+//! process to run. In the Windows 10 style the commands join the main menu instead.
 //!
 //! Commands pinned from "Show more options" to the top (or whole submenus, #88) don't wait for
 //! the whole Windows menu: their extensions are read on their own beside it
@@ -335,8 +335,7 @@ fn decorate(entries: &mut [MenuEntry]) {
     }
 }
 
-/// A classic menu gives each command from the icon strip its own row. Keep a trailing
-/// "Show more options" section last so it can still be reached with Up from the first row.
+/// A classic menu gives each command from the icon strip its own row.
 fn expand_menu_actions(entries: &mut Vec<MenuEntry>) {
     let Some(at) = entries
         .iter()
@@ -346,19 +345,6 @@ fn expand_menu_actions(entries: &mut Vec<MenuEntry>) {
     };
     let MenuEntry::Actions(actions) = entries.remove(at) else {
         unreachable!("the entry at {at} was an action row");
-    };
-    let at = if matches!(
-        &entries[..at],
-        [
-            ..,
-            MenuEntry::Submenu { shell: true, .. },
-            MenuEntry::Separator
-        ]
-    ) {
-        entries.swap(at - 2, at - 1);
-        at - 2
-    } else {
-        at
     };
     entries.splice(at..at, actions.into_iter().map(MenuEntry::Item));
 }

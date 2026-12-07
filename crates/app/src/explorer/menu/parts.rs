@@ -100,6 +100,7 @@ impl Explorer {
         let owned: Vec<(String, String)> = settings
             .menu_pinned
             .iter()
+            .filter(|_| menu.shell_slot.is_some())
             .filter_map(|key| {
                 settings
                     .menu_pin_owners
@@ -114,8 +115,7 @@ impl Explorer {
             return;
         };
         // "Send to" is read on its own for every menu on items: the host lists it from its
-        // folder in a few ms, and it takes the place of Windows' own under "Show more options"
-        // (#278).
+        // folder in a few ms, and it takes the place of Windows' own list (#278).
         let send_to = !background;
         if owned.is_empty() && !send_to {
             return;

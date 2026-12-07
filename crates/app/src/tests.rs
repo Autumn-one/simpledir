@@ -1779,6 +1779,17 @@ fn setup<'a>(
     (view, cx)
 }
 
+fn setup_windows_11_menu<'a>(
+    cx: &'a mut TestAppContext,
+    fs: Arc<FakeFs>,
+    shell: Arc<FakeShell>,
+    start: &str,
+) -> (Entity<Explorer>, &'a mut VisualTestContext) {
+    let (view, cx) = setup(cx, fs, shell, start);
+    popup_menus::use_windows_11_menu(cx);
+    (view, cx)
+}
+
 /// One pane under the title row with its search box, as the window draws it.
 struct PaneHost {
     view: Entity<Explorer>,

@@ -537,7 +537,9 @@ impl Explorer {
             .or_else(|| menu.popups.get(level))
             .is_some_and(|p| p.state.opens_left());
         let group: SharedString = format!("menu-row-{key}").into();
-        let pin_button = pin.map(|pin| Self::pin_button(key, pin, pinned, group.clone(), cx));
+        let pin_button = pin
+            .filter(|_| menu.shell_slot.is_some())
+            .map(|pin| Self::pin_button(key, pin, pinned, group.clone(), cx));
         let row = div()
             .id(("menu-item", key))
             .when_some(command, |d, command| {

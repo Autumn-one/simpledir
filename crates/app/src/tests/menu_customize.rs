@@ -142,8 +142,9 @@ fn context_menu_style_picker_updates_the_preview(cx: &mut TestAppContext) {
     refresh(cx);
     let cut = drawn(cx, "menu-preview menu.cut");
     assert!(cut.top() < drawn(cx, "menu-preview menu.copy").top());
-    assert!(cut.top() < drawn(cx, "menu-preview more_options").top());
-    assert!(cx.debug_bounds("menu-preview archive").is_none());
+    assert!(cx.debug_bounds("menu-preview archive").is_some());
+    assert!(cx.debug_bounds("menu-preview more_options").is_none());
+    assert!(cx.debug_bounds("menu-row more_options").is_none());
     assert_eq!(settings(cx).context_menu_style, ContextMenuStyle::Windows10);
 
     settings_category(cx, &t!("settings.appearance"));
@@ -156,7 +157,8 @@ fn context_menu_style_picker_updates_the_preview(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.context_menu"));
     refresh(cx);
     assert!(cx.debug_bounds("menu-preview menu.cut").is_none());
-    assert!(cx.debug_bounds("menu-preview archive").is_some());
+    assert!(cx.debug_bounds("menu-preview more_options").is_some());
+    assert!(cx.debug_bounds("menu-row more_options").is_some());
 }
 
 /// Settings › Context menu: a row dragged onto another takes its place, the list and the
@@ -166,6 +168,7 @@ fn menu_entries_reorder_by_drag_in_settings(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    super::popup_menus::use_windows_11_menu(cx);
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
@@ -297,10 +300,7 @@ fn the_menu_follows_the_order_set_in_settings(cx: &mut TestAppContext) {
         1,
         "{labels:?}"
     );
-    assert_eq!(
-        labels.last(),
-        Some(&format!("{} ›", t!("menu.more_options")))
-    );
+    assert!(!labels.contains(&format!("{} ›", t!("menu.more_options"))));
     cx.simulate_keystrokes("escape");
 
     right_click(&view, cx, Some(1));
@@ -361,7 +361,7 @@ fn a_whole_windows_submenu_can_be_pinned(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\p", vec![file("a.txt", 1)]);
     let shell = Arc::new(FakeShell::default());
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    let (view, cx) = setup_windows_11_menu(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     let more = format!("{} ›", t!("menu.more_options"));
 
@@ -433,7 +433,7 @@ fn a_pinned_submenu_filled_on_opening_fills_once(cx: &mut TestAppContext) {
     )];
     let (open_gate, gate) = flume::unbounded();
     *shell.fill_gate.lock() = Some(gate);
-    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\p");
+    let (view, cx) = setup_windows_11_menu(cx, fs, Arc::clone(&shell), r"C:\p");
     wait_until(cx, &view, "load", loaded(r"C:\p"));
     change(cx, |st| st.menu_pinned = vec!["Give access to".into()]);
     let more = format!("{} ›", t!("menu.more_options"));

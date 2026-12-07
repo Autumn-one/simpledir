@@ -1,5 +1,4 @@
-//! The Windows menu under "Show more options": asked for from the menu host as the menu opens,
-//! put in place when it comes, its commands pinned to the top, and its items run.
+//! Reads the Windows commands from the menu host, either inline or in "Show more options".
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,21 +30,24 @@ impl ContextMenu {
         }
     }
 
-    /// Puts the host's own "Send to" under "Show more options" in place of Windows', once both
-    /// are in. Its rows run in their own menu (their session), like a pinned command's.
+    /// Replaces Windows' "Send to" contents with the host's own list once both are in.
     pub(super) fn apply_send_to(&mut self) {
         let Some((label, targets)) = &self.send_to else {
             return;
         };
-        let Some(MenuEntry::Submenu { children, .. }) =
-            self.shell_slot.and_then(|ix| self.entries.get_mut(ix))
-        else {
-            return;
+        let rows = if let Some(slot) = self.shell_slot {
+            let Some(MenuEntry::Submenu { children, .. }) = self.entries.get_mut(slot) else {
+                return;
+            };
+            children
+        } else {
+            &mut self.entries
         };
-        for entry in children.iter_mut() {
+        for entry in rows {
             if let MenuEntry::Submenu {
                 label: l,
                 children: c,
+                shell: true,
                 lazy,
                 ..
             } = entry
@@ -161,14 +163,14 @@ impl Explorer {
         menu.shell_request = Some(request);
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
-        spawn_thread("more-options", move || {
+        spawn_thread("shell-menu", move || {
             let started = Instant::now();
             let result = shell.shell_menu(&paths, background, extended);
             // What a slow menu was waiting on can be named from the log (#278).
             if let Ok(menu) = &result {
                 let names: Vec<&str> = menu.filling.iter().map(|(_, l)| l.as_str()).collect();
                 log::info!(
-                    "more options: {} ms{}{}",
+                    "Windows context menu: {} ms{}{}",
                     started.elapsed().as_millis(),
                     if menu.partial { ", partly read" } else { "" },
                     if names.is_empty() {
@@ -185,9 +187,7 @@ impl Explorer {
         });
     }
 
-    /// Windows menu is ready: if it's still the same menu (not closed or replaced), put it under
-    /// "Show
-    /// more options"; otherwise release it.
+    /// Shows the Windows commands if their menu is still open, or releases the session.
     pub(in crate::explorer) fn handle_shell_menu(
         &mut self,
         request: u64,
@@ -207,9 +207,10 @@ impl Explorer {
         };
         menu.shell_request = None;
         menu.whole_request = Some(request);
-        let hint = !SettingsStore::global(cx).read(cx).settings.pin_hint_seen;
+        let hint =
+            menu.shell_slot.is_some() && !SettingsStore::global(cx).read(cx).settings.pin_hint_seen;
         let mut filling = Vec::new();
-        let windows_rows = match result {
+        let children = match result {
             Ok(shell_menu) => {
                 filling = shell_menu.filling.iter().map(|(ix, _)| *ix).collect();
                 menu.left_filling.clone_from(&filling);
@@ -231,19 +232,20 @@ impl Explorer {
             }
             Err(e) => vec![error_line(t!("menu.load_failed", error = e))],
         };
-        if let Some(MenuEntry::Submenu { children, .. }) =
+        if let Some(MenuEntry::Submenu { children: c, .. }) =
             menu.shell_slot.and_then(|ix| menu.entries.get_mut(ix))
         {
-            // Replace Loading (or a previous error) below any built-in commands.
-            children.pop();
-            if windows_rows.is_empty() {
-                children.pop_if(|entry| matches!(entry, MenuEntry::Separator));
-                if children.is_empty() {
-                    children.push(placeholder(t!("menu.no_more_options")));
-                }
+            *c = if children.is_empty() {
+                vec![placeholder(t!("menu.no_more_options"))]
             } else {
-                children.extend(windows_rows);
+                children
+            };
+        } else if !children.is_empty() {
+            // Append below the app commands so an open submenu or keyboard selection stays put.
+            if !menu.entries.is_empty() {
+                menu.entries.push(MenuEntry::Separator);
             }
+            menu.entries.extend(children);
         }
         menu.apply_send_to();
         let pinned = SettingsStore::global(cx)

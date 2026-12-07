@@ -377,27 +377,23 @@ impl Explorer {
         else {
             return;
         };
-        let Some(slot) = menu.shell_slot else {
+        if menu.drop_request.is_some() {
             // A drop menu: its drag-and-drop handlers' rows are its own (`drop_parts.rs`).
-            if menu.drop_request.is_some()
-                && let Some(path) = find(&menu.entries, None, filled.session, filled.index)
-            {
+            if let Some(path) = find(&menu.entries, None, filled.session, filled.index) {
                 put_filled(&mut menu.entries, &path, filled.result);
                 super::drop_parts::without_pins(&mut menu.entries);
                 cx.notify();
             }
             return;
+        }
+        let slot = menu.shell_slot;
+        let scope = slot.as_slice();
+        let whole = match slot.and_then(|ix| menu.entries.get(ix)) {
+            Some(MenuEntry::Submenu { children, .. }) => children,
+            _ => &menu.entries,
         };
-        let whole = menu.shell_session;
-        let in_whole = match menu.entries.get(slot) {
-            Some(MenuEntry::Submenu { children, .. }) => {
-                find(children, whole, filled.session, filled.index)
-            }
-            _ => None,
-        };
-        if let Some(path) = in_whole {
-            let mut open_path = vec![slot];
-            open_path.extend(&path);
+        if let Some(path) = find(whole, menu.shell_session, filled.session, filled.index) {
+            let open_path = [scope, path.as_slice()].concat();
             // Left filling and now in with nothing Arke can show (owner-drawn items): it goes,
             // unless it is open.
             let nothing = matches!(&filled.result, Ok(rows) if rows.is_empty());
@@ -406,8 +402,8 @@ impl Explorer {
                 && !menu.open.starts_with(&open_path)
             {
                 menu.remove_row(&open_path);
-            } else if let Some(MenuEntry::Submenu { children, .. }) = menu.entries.get_mut(slot) {
-                put_filled(children, &path, filled.result);
+            } else if let Some(rows) = menu.rows_at_mut(scope) {
+                put_filled(rows, &path, filled.result);
             }
             // Keyboard already went in while it held only "Loading…": select its first item.
             if menu.keyboard && menu.highlighted.is_none() && menu.open == open_path {
