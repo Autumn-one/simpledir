@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.2 (2026-12-07)
+
+### 修正
+
+- Windows 10 風格的檔案和資料夾右鍵選單將其他操作收在「更多選項」中。
+
 ## 0.1.1 (2026-12-07)
 
 - 以 `main` 分支目前的程式碼重新建置 Windows x64 和 ARM64 安裝版及可攜版。
