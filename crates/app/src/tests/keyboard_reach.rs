@@ -391,6 +391,13 @@ const SURFACES: &[Surface] = &[
         open: |ws, cx| {
             on_a_file(ws, cx);
             cx.simulate_keystrokes("shift-f10");
+            let view = view_of(ws, cx);
+            wait_until(cx, &view, "Windows context commands", |v| {
+                v.context_menu
+                    .open
+                    .as_ref()
+                    .is_some_and(|m| m.shell_state().0)
+            });
         },
         sources: &["menu:explorer/menu/render.rs"],
     },
@@ -777,7 +784,7 @@ fn check_menu(
     let mut problems = Vec::new();
     (surface.open)(ws, cx);
     cx.run_until_parked();
-    let (inside, items) = {
+    let (inside, items, row_count) = {
         let screen = Screen::read(cx);
         let Some(root) = menu_root(&screen) else {
             return vec!["no menu opens".to_owned()];
@@ -787,24 +794,18 @@ fn check_menu(
             .into_iter()
             .filter(|n| n.role().starts_with("MenuItem") && !disabled(n))
             .collect();
-        let access = |n: &Node<'_>| {
-            let key = n.json()["aria"]["access_key"].as_str();
-            key.filter(|k| !k.is_empty()).map(str::to_owned)
-        };
-        // A menu with access keys (a Windows menu's underlined letters) has one on every item.
-        if all.iter().any(|n| access(n).is_some()) {
-            for item in all.iter().filter(|n| access(n).is_none()) {
-                problems.push(format!("{} tells no access key", desc(item)));
-            }
-        }
-        // What the arrows must reach: the items without an access key, which reaches them too
-        // (the file menu's row of icons: Cut, Copy, Rename, Delete).
+        // Windows extensions may omit access keys. Their commands still need to be reachable
+        // by arrow keys, which also pass through the commands with access keys on the way.
         let items: BTreeSet<String> = all
             .iter()
-            .filter(|n| access(n).is_none())
+            .filter(|n| {
+                n.json()["aria"]["access_key"]
+                    .as_str()
+                    .is_none_or(str::is_empty)
+            })
             .map(desc)
             .collect();
-        (ids(&root), items)
+        (ids(&root), items, all.len())
     };
     match focus_now(cx) {
         Some((id, _)) if inside.contains(&id) => {}
@@ -814,7 +815,7 @@ fn check_menu(
         )),
     }
     let mut reached = BTreeSet::new();
-    for _ in 0..items.len() + 2 {
+    for _ in 0..row_count + 2 {
         cx.simulate_keystrokes("down");
         cx.run_until_parked();
         if let Some((_, at)) = focus_now(cx) {
