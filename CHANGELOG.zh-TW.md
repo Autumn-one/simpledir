@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.4 (2026-12-07)
+
+### 修正
+
+- Windows 10 風格的右鍵選單直接顯示應用程式和 Windows 命令，移除「更多選項」。
+
 ## 0.1.3 (2026-12-07)
 
 ### 修正
