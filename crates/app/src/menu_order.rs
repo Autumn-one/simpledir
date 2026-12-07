@@ -41,6 +41,19 @@ pub(crate) const DEFAULT: [&str; 20] = [
 /// Entries that can be moved but not turned off.
 pub(crate) const CORE: [&str; 2] = ["open", "new"];
 
+/// Commands grouped under "Show more options" in the Windows 10 file and folder menus.
+pub(crate) fn in_more_options(key: &str) -> bool {
+    matches!(
+        key,
+        "search_folder"
+            | "archive"
+            | "set_background"
+            | "import_settings"
+            | "move_new_folder"
+            | "shelf"
+    )
+}
+
 /// `stored` as a whole order: its known keys in its order (each once), then each key it doesn't
 /// mention right after the one before it in the built-in order.
 pub(crate) fn resolve(stored: &[String]) -> Vec<&'static str> {

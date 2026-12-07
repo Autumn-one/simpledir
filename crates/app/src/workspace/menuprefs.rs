@@ -848,7 +848,11 @@ fn preview_menu(s: &Settings) -> AnyElement {
         };
         rows = menu_order::arrange(rows, ranks, slot, || None);
     }
-    let shown = |k: &str| menu_order::CORE.contains(&k) || !hidden(s, k);
+    let compact = style == ContextMenuStyle::Windows10 && !hidden(s, "more_options");
+    let shown = |k: &str| {
+        menu_order::CORE.contains(&k)
+            || !(hidden(s, k) || compact && menu_order::in_more_options(k))
+    };
     let mut kept: Vec<Option<PreviewRow>> = Vec::new();
     for row in rows {
         if row

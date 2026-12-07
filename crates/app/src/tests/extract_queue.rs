@@ -115,7 +115,11 @@ fn several_archives_extract_each_into_its_own_folder(cx: &mut TestAppContext) {
     let (view, cx) = open(cx, &dir, &["one.zip", "two.zip"]);
 
     menu_on(&view, cx, &["one.zip", "two.zip"]);
-    let labels = menu_labels(&view, cx).expect("menu open");
+    super::popup_menus::highlight_row(cx, &t!("menu.more_options"));
+    cx.simulate_keystrokes("right");
+    let labels = view.update(cx, |v, _| {
+        v.context_menu.open.as_ref().unwrap().labels_at(1)
+    });
     assert!(
         labels.iter().any(|l| l.contains(&*t!("menu.extract_each"))),
         "{labels:?}"
@@ -124,7 +128,8 @@ fn several_archives_extract_each_into_its_own_folder(cx: &mut TestAppContext) {
         labels.iter().any(|l| l.contains(&*t!("menu.extract_here"))),
         "{labels:?}"
     );
-    run_command(&view, cx, MenuCommand::ExtractToFolder);
+    super::popup_menus::highlight_row(cx, &t!("menu.extract_each"));
+    cx.simulate_keystrokes("enter");
     wait_until(cx, &view, "both extracted", |v| v.archives.jobs.is_empty());
 
     assert_eq!(view.update(cx, |v, _| v.error.clone()), None);

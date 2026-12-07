@@ -640,13 +640,12 @@ fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
     right_click(&view, cx, Some(1));
     let labels = menu_labels(&view, cx).unwrap();
     assert_eq!(
-        labels[..5],
+        labels[..4],
         [
             tr("menu.open"),
             tr("menu.open_in_new_tab"),
             "—".into(),
             format!("{} ›", tr("menu.new")),
-            tr("menu.search_in_folder"),
         ]
     );
     run_command(&view, cx, MenuCommand::NewFolderIn);
@@ -787,7 +786,10 @@ fn search_in_this_folder_from_the_menu(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
     let (view, cx) = setup_tree(cx, tree_fs(), Arc::default());
     right_click(&view, cx, Some(0));
-    run_command(&view, cx, MenuCommand::SearchInFolder);
+    super::popup_menus::highlight_row(cx, &t!("menu.more_options"));
+    cx.simulate_keystrokes("right");
+    super::popup_menus::highlight_row(cx, &t!("menu.search_in_folder"));
+    cx.simulate_keystrokes("enter");
     let walk = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
         cx.update(|window, cx| view.read(cx).search_walk_for_test(window, cx))
     };

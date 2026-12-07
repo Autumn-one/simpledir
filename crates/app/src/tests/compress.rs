@@ -280,11 +280,14 @@ fn the_menu_names_the_archive_as_the_command_will(cx: &mut TestAppContext) {
     let (dir, _guard) = sandbox("label");
     let (_fs, view, cx) = open(cx, &dir, Vec::new());
     let label = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
-        menu_labels(view, cx)
-            .unwrap_or_default()
-            .into_iter()
-            .find(|l| l.contains(".zip"))
-            .expect("a Compress row")
+        super::popup_menus::highlight_row(cx, &t!("menu.more_options"));
+        cx.simulate_keystrokes("right");
+        view.update(cx, |v, _| {
+            v.context_menu.open.as_ref().unwrap().labels_at(1)
+        })
+        .into_iter()
+        .find(|l| l.contains(".zip"))
+        .expect("a Compress row")
     };
 
     view.update(cx, |v, _| {

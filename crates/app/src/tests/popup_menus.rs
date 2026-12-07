@@ -1708,8 +1708,8 @@ fn a_press_on_a_menus_shadow_acts_on_what_is_below(cx: &mut TestAppContext) {
     assert_menu_at(&view, cx, below, false, "the shadow over the third row");
     assert_eq!(selected(&view, cx), [names[2].clone()]);
 
-    // Five rows further down, below the last row: the folder's menu.
-    let below = press_on_shadow(&view, cx, MouseButton::Right, rows.row * 5.);
+    // Just below the last row, still beside the compact file menu: the folder's menu.
+    let below = press_on_shadow(&view, cx, MouseButton::Right, rows.row * 3.75);
     assert_menu_at(&view, cx, below, true, "the shadow over empty space");
     assert!(selected(&view, cx).is_empty());
 

@@ -209,7 +209,7 @@ impl Explorer {
         menu.whole_request = Some(request);
         let hint = !SettingsStore::global(cx).read(cx).settings.pin_hint_seen;
         let mut filling = Vec::new();
-        let children = match result {
+        let windows_rows = match result {
             Ok(shell_menu) => {
                 filling = shell_menu.filling.iter().map(|(ix, _)| *ix).collect();
                 menu.left_filling.clone_from(&filling);
@@ -219,9 +219,7 @@ impl Explorer {
                     .into_iter()
                     .map(|e| MenuEntry::from_shell_in(e, &[], None))
                     .collect();
-                if entries.is_empty() {
-                    vec![placeholder(t!("menu.no_more_options"))]
-                } else if hint {
+                if !entries.is_empty() && hint {
                     // Once: what the pins next to the commands do.
                     menu.pin_hint = true;
                     let mut entries = entries;
@@ -233,10 +231,19 @@ impl Explorer {
             }
             Err(e) => vec![error_line(t!("menu.load_failed", error = e))],
         };
-        if let Some(MenuEntry::Submenu { children: c, .. }) =
+        if let Some(MenuEntry::Submenu { children, .. }) =
             menu.shell_slot.and_then(|ix| menu.entries.get_mut(ix))
         {
-            *c = children;
+            // Replace Loading (or a previous error) below any built-in commands.
+            children.pop();
+            if windows_rows.is_empty() {
+                children.pop_if(|entry| matches!(entry, MenuEntry::Separator));
+                if children.is_empty() {
+                    children.push(placeholder(t!("menu.no_more_options")));
+                }
+            } else {
+                children.extend(windows_rows);
+            }
         }
         menu.apply_send_to();
         let pinned = SettingsStore::global(cx)

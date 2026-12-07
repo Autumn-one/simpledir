@@ -142,6 +142,8 @@ fn context_menu_style_picker_updates_the_preview(cx: &mut TestAppContext) {
     refresh(cx);
     let cut = drawn(cx, "menu-preview menu.cut");
     assert!(cut.top() < drawn(cx, "menu-preview menu.copy").top());
+    assert!(cut.top() < drawn(cx, "menu-preview more_options").top());
+    assert!(cx.debug_bounds("menu-preview archive").is_none());
     assert_eq!(settings(cx).context_menu_style, ContextMenuStyle::Windows10);
 
     settings_category(cx, &t!("settings.appearance"));
@@ -154,6 +156,7 @@ fn context_menu_style_picker_updates_the_preview(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.context_menu"));
     refresh(cx);
     assert!(cx.debug_bounds("menu-preview menu.cut").is_none());
+    assert!(cx.debug_bounds("menu-preview archive").is_some());
 }
 
 /// Settings › Context menu: a row dragged onto another takes its place, the list and the

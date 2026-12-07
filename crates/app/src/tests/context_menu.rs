@@ -299,18 +299,10 @@ fn pinned_shell_commands_show_in_the_main_menu(cx: &mut TestAppContext) {
     );
     // The "Show more options" submenu is still complete and opens.
     cx.simulate_keystrokes("up right");
-    assert_eq!(
-        view.update(cx, |v, _| v
-            .context_menu
-            .open
-            .as_ref()
-            .map(|m| m.labels_at(1))),
-        Some(vec![
-            "Compress with 7-Zip".to_owned(),
-            "—".to_owned(),
-            "Send to ›".to_owned()
-        ])
-    );
+    let more = view.update(cx, |v, _| {
+        v.context_menu.open.as_ref().unwrap().labels_at(1)
+    });
+    assert!(more.ends_with(&["Compress with 7-Zip".into(), "—".into(), "Send to ›".into()]));
     cx.simulate_keystrokes("left up enter");
     wait_shell("run pinned command", || {
         !shell.shell_invoked.lock().is_empty()
@@ -340,15 +332,17 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     wait_until(cx, &view, "load", loaded(r"C:\c"));
     // Order: docs, a.txt, b.txt, pack.zip.
 
-    // Right-click an unselected archive: selects only it, and the menu offers extract.
+    // Right-click an unselected archive: selects only it, with extraction under More options.
+    let (unblock, gate) = flume::unbounded();
+    *shell.menu_gate.lock() = Some(gate);
     right_click(&view, cx, Some(3));
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["pack.zip"]);
     let labels = menu_labels(&view, cx).expect("menu should be open");
-    assert!(
-        labels.contains(&t!("menu.extract_to", name = "pack").into_owned()),
-        "{labels:?}"
-    );
-    assert!(labels.contains(&t!("menu.extract_here").into_owned()));
+    let extract = [
+        t!("menu.extract_to", name = "pack").into_owned(),
+        t!("menu.extract_here").into_owned(),
+    ];
+    assert!(extract.iter().all(|label| !labels.contains(label)));
     // With the default style, common commands are separate rows and More options is last.
     let commands =
         ["menu.cut", "menu.copy", "menu.rename", "menu.delete"].map(|key| t!(key).into_owned());
@@ -365,8 +359,15 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
         !labels.contains(&t!("menu.open_new_window").into_owned()),
         "files should not offer \"Open in new window\""
     );
-    // The menu has focus: Esc closes it.
-    cx.simulate_keystrokes("escape");
+    cx.simulate_keystrokes("up right");
+    let more = view.update(cx, |v, _| {
+        v.context_menu.open.as_ref().unwrap().labels_at(1)
+    });
+    assert!(more.starts_with(&extract), "{more:?}");
+    assert_eq!(more.last(), Some(&t!("menu.loading").into_owned()));
+    *shell.menu_gate.lock() = None;
+    drop(unblock);
+    cx.simulate_keystrokes("escape escape");
     assert!(menu_labels(&view, cx).is_none());
 
     // Right-click inside a multi-selection keeps it.
@@ -419,18 +420,11 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
             .map(|m| (m.depth(), m.labels_at(level)))
     };
     cx.simulate_keystrokes("up right");
-    assert_eq!(
-        view.update(cx, |v, _| at(v, 1)),
-        Some((
-            1,
-            vec![
-                "Compress with 7-Zip".to_owned(),
-                "—".to_owned(),
-                "Send to ›".to_owned()
-            ]
-        ))
-    );
-    cx.simulate_keystrokes("down right");
+    let (depth, more) = view.update(cx, |v, _| at(v, 1)).unwrap();
+    assert_eq!(depth, 1);
+    assert!(more.ends_with(&["Compress with 7-Zip".into(), "—".into(), "Send to ›".into()]));
+    super::popup_menus::highlight_row(cx, "Send to");
+    cx.simulate_keystrokes("right");
     assert_eq!(
         view.update(cx, |v, _| at(v, 2)),
         Some((2, vec!["Desktop".to_owned(), "Mail recipient".to_owned()]))
@@ -464,12 +458,12 @@ fn context_menu_items_selection_and_keyboard(cx: &mut TestAppContext) {
     assert_eq!(labels.first(), Some(&format!("{} ›", t!("menu.new"))));
     cx.simulate_keystrokes("escape");
 
-    // Keyboard: Shift+F10 opens the menu; Down x6 then Enter runs the sixth enabled item (after
-    // "Add to shelf").
+    // Keyboard: Shift+F10 opens the menu; Copy as path is still on the main menu.
     *shell.clipboard_text.lock() = None;
     cx.simulate_keystrokes("home down shift-f10");
     assert!(menu_labels(&view, cx).is_some());
-    cx.simulate_keystrokes("down down down down down down enter");
+    super::popup_menus::highlight_row(cx, &t!("menu.copy_path"));
+    cx.simulate_keystrokes("enter");
     wait_shell("copy path", || shell.clipboard_text.lock().is_some());
     assert_eq!(
         shell.clipboard_text.lock().as_deref(),
@@ -494,14 +488,19 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
     let before = menu_labels(&view, cx).unwrap();
     assert!(before.contains(&new_tab), "{before:?}");
     assert!(
-        before.iter().any(|l| l.starts_with(compress.as_str())),
-        "{before:?}"
-    );
-    assert!(
         before.iter().any(|l| l.starts_with(more_options.as_str())),
         "{before:?}"
     );
-    cx.simulate_keystrokes("escape");
+    super::popup_menus::highlight_row(cx, &more_options);
+    cx.simulate_keystrokes("right");
+    let more = view.update(cx, |v, _| {
+        v.context_menu.open.as_ref().unwrap().labels_at(1)
+    });
+    assert!(
+        more.iter().any(|l| l.starts_with(compress.as_str())),
+        "{more:?}"
+    );
+    cx.simulate_keystrokes("escape escape");
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
@@ -526,6 +525,10 @@ fn hidden_menu_items_leave_the_context_menu(cx: &mut TestAppContext) {
         "{after:?}"
     );
     assert!(after.iter().any(|l| *l == t!("menu.open")), "{after:?}");
+    assert!(
+        after.contains(&t!("menu.add_to_shelf").into_owned()),
+        "{after:?}"
+    );
     // Extract also falls under "compress and extract".
     cx.simulate_keystrokes("escape");
     right_click(&view, cx, Some(1));

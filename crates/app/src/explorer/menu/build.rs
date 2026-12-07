@@ -363,6 +363,9 @@ impl Explorer {
         if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
             add_rows(&mut entries, self.dual_toggle_items());
         }
+        if style == ContextMenuStyle::Windows10 {
+            entries = fold_more_options(entries);
+        }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, style);
         self.prepare_shell_menu(&mut menu, extended, cx);
         menu
@@ -1152,6 +1155,32 @@ fn hide_entries(entries: Vec<MenuEntry>, hidden: &[String]) -> Vec<MenuEntry> {
         out.pop();
     }
     out
+}
+
+/// Put the built-in commands before the Windows rows, so they can be used while Windows loads.
+fn fold_more_options(mut entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+    let is_more_options =
+        |entry: &MenuEntry| matches!(entry, MenuEntry::Submenu { shell: true, .. });
+    if !entries.iter().any(is_more_options) {
+        return entries;
+    }
+    let mut built_in: Vec<_> = entries
+        .extract_if(.., |entry| {
+            pref_key(entry).is_some_and(crate::menu_order::in_more_options)
+        })
+        .collect();
+    if built_in.is_empty() {
+        return entries;
+    }
+    if let Some(MenuEntry::Submenu { children, .. }) =
+        entries.iter_mut().find(|entry| is_more_options(entry))
+    {
+        decorate(&mut built_in);
+        built_in.push(MenuEntry::Separator);
+        built_in.append(children);
+        *children = built_in;
+    }
+    hide_entries(entries, &[])
 }
 
 /// Items for cloud folders: "Always keep on this device" (checked when all are, click again to
