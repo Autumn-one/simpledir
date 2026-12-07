@@ -115,23 +115,25 @@ fn lists_every_version_since_the_last_one_run(cx: &mut TestAppContext) {
     let fs = FakeFs::new();
     fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
     let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
-    change(cx, |s| s.whats_new_seen = Some("0.1.1".into()));
-    restart_as(&ws, cx, "0.3.0", Some(Channel::Stable), false);
-    assert_eq!(
-        page_versions(cx),
-        Some(vec![
-            ("0.3.0".to_string(), true),
-            ("0.2.0".to_string(), false)
-        ])
-    );
+    // Use the built-in changelog's current releases to exercise the page after an update.
+    // The version filtering itself is covered in `whats_new.rs` with fixed test data.
+    let releases = crate::whats_new::releases("en");
+    let [current, _, seen, ..] = releases.as_slice() else {
+        panic!("the changelog must contain three releases");
+    };
+    let mut expected: Vec<_> =
+        crate::whats_new::since(&releases, Some(&seen.version), &current.version)
+            .into_iter()
+            .enumerate()
+            .map(|(index, release)| (release.version, index == 0))
+            .collect();
+    assert!(expected.len() >= 2, "needs a skipped release to expand");
+    change(cx, |s| s.whats_new_seen = Some(seen.version.clone()));
+    restart_as(&ws, cx, &current.version, Some(Channel::Stable), false);
+    assert_eq!(page_versions(cx).as_ref(), Some(&expected));
     click(cx, "whats-new-section-1");
-    assert_eq!(
-        page_versions(cx),
-        Some(vec![
-            ("0.3.0".to_string(), true),
-            ("0.2.0".to_string(), true)
-        ])
-    );
+    expected[1].1 = true;
+    assert_eq!(page_versions(cx), Some(expected));
 }
 
 /// Not on a first install, not for nightly builds, and not when turned off; the version is
