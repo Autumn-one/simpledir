@@ -308,6 +308,16 @@ impl Explorer {
             .collect();
         let footer = rows.split_off(footer_start(entries));
         let geometry = Rc::clone(&menu.geometry);
+        let inline = level == 0 && menu.inline_shell_start.is_some();
+        let first_size = if inline {
+            geometry.borrow().panels.get(&level).map(|panel| panel.size)
+        } else {
+            None
+        };
+        if inline && menu.shell_request.is_some() {
+            // The loading row and two more rows make room for the first Windows commands.
+            rows.push(div().h(theme::h_ctl_xs() * 2.).into_any_element());
+        }
         // A level taller than the screen is capped at `max_h`: its rows scroll, and the buttons
         // at its bottom stay in view under them. One that fits lays out as a plain stack.
         let classic = menu.style == ContextMenuStyle::Windows10;
@@ -319,6 +329,7 @@ impl Explorer {
             .min_w(crate::theme::scaled_px(if classic { 200. } else { 240. }))
             .max_w(crate::theme::scaled_px(420.))
             .max_h(max_h)
+            .when_some(first_size, |panel, size| panel.w(size.width).h(size.height))
             .flex()
             .flex_col()
             .ui_font()
@@ -342,7 +353,7 @@ impl Explorer {
                 .left_0()
                 .size_full(),
             )
-            // Only rows in here, one child per entry, so `scroll_to_item` takes an entry's index.
+            // One child per entry, before any trailing loading space, so scroll indexes match.
             // The measuring canvas stays outside: inside, set off by the padding, it made a level
             // that fits scroll by that much.
             .child(

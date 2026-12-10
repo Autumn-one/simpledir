@@ -829,17 +829,6 @@ fn send_to_comes_from_the_hosts_own_list(cx: &mut TestAppContext) {
     assert!(shell.extensions_read.lock().contains(&"SendTo".to_owned()));
 }
 
-/// A right press, as the list gets it on a row.
-fn right_press() -> gpui::MouseDownEvent {
-    gpui::MouseDownEvent {
-        button: gpui::MouseButton::Right,
-        position: gpui::point(gpui::px(300.), gpui::px(200.)),
-        modifiers: gpui::Modifiers::default(),
-        click_count: 1,
-        first_mouse: false,
-    }
-}
-
 /// #325: a pinned command seen for this kind of item before is in the menu the moment it opens,
 /// before anything has been looked up for it, a registry command's (as "Run as administrator")
 /// as well as an extension's: the menu doesn't grow a row a moment later.
@@ -917,8 +906,8 @@ fn the_menu_is_read_while_the_button_is_down(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         view.update(cx, |v, cx| v.on_row_right_down(0, &event, window, cx));
     });
-    wait_for(cx, "read while held", |_| {
-        shell.system_menus.lock().len() == 1
+    wait_until(cx, &view, "read while held", |v| {
+        v.context_menu.early_shell_ready()
     });
     cx.run_until_parked();
     assert!(

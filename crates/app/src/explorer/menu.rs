@@ -688,6 +688,9 @@ pub(crate) struct ContextMenu {
     shell_session: Option<u64>,
     /// "Show more options" still loading: id of this request.
     shell_request: Option<u64>,
+    /// First row of the inline Windows section, including its separator. The root popup keeps
+    /// its first painted size while these rows are replaced or filled.
+    inline_shell_start: Option<usize>,
     /// The request the whole Windows menu came in for, once it is in: a command pinned from it
     /// learns its source at once (`toggle_shell_pin`).
     whole_request: Option<u64>,
@@ -767,6 +770,17 @@ pub(crate) struct EarlyMenu {
     made: std::time::Instant,
 }
 
+#[cfg(test)]
+impl Menus {
+    pub(crate) fn early_shell_ready(&self) -> bool {
+        self.early.as_ref().is_some_and(|menu| {
+            menu.events
+                .iter()
+                .any(|event| matches!(event, ShellMenuEvent::Whole { .. }))
+        })
+    }
+}
+
 impl EarlyMenu {
     /// Whether `event` is for this menu's Windows menu or its sources.
     fn wants(&self, event: &ShellMenuEvent) -> bool {
@@ -813,6 +827,7 @@ impl ContextMenu {
             from_quick_look: false,
             shell_session: None,
             shell_request: None,
+            inline_shell_start: None,
             whole_partial: false,
             send_to: None,
             left_filling: Vec::new(),

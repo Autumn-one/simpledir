@@ -2338,14 +2338,19 @@ fn loaded_media(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<(Pat
     view.update(cx, |v, cx| v.media.read(cx).loaded())
 }
 
-fn right_click(view: &Entity<Explorer>, cx: &mut VisualTestContext, row: Option<usize>) {
-    let event = gpui::MouseDownEvent {
+/// A right press, as the list gets it on a row.
+fn right_press() -> gpui::MouseDownEvent {
+    gpui::MouseDownEvent {
         button: gpui::MouseButton::Right,
         position: gpui::point(gpui::px(300.), gpui::px(200.)),
         modifiers: gpui::Modifiers::default(),
         click_count: 1,
         first_mouse: false,
-    };
+    }
+}
+
+fn right_click(view: &Entity<Explorer>, cx: &mut VisualTestContext, row: Option<usize>) {
+    let event = right_press();
     cx.update(|window, cx| {
         view.update(cx, |v, cx| match row {
             // Item menus open on release, so the press can still become a right-button drag.

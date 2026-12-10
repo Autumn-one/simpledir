@@ -10,6 +10,7 @@ use super::{
     ContextMenu, MenuCommand, MenuEntry, MenuItem, ShellMenuEvent, error_line, next_request,
     placeholder,
 };
+use crate::components::ContextMenuStyle;
 use crate::explorer::{AppEvent, Explorer, spawn_thread};
 use crate::media::MenuIcon;
 use crate::settings::SettingsStore;
@@ -161,6 +162,13 @@ impl Explorer {
         let extended = menu.extended;
         let request = next_request();
         menu.shell_request = Some(request);
+        if menu.style == ContextMenuStyle::Windows10 {
+            menu.inline_shell_start = Some(menu.entries.len());
+            if !menu.entries.is_empty() {
+                menu.entries.push(MenuEntry::Separator);
+            }
+            menu.entries.push(placeholder(t!("menu.loading_windows")));
+        }
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
         spawn_thread("shell-menu", move || {
@@ -207,10 +215,13 @@ impl Explorer {
         };
         menu.shell_request = None;
         menu.whole_request = Some(request);
+        if let Some(start) = menu.inline_shell_start {
+            menu.entries.truncate(start);
+        }
         let hint =
             menu.shell_slot.is_some() && !SettingsStore::global(cx).read(cx).settings.pin_hint_seen;
         let mut filling = Vec::new();
-        let children = match result {
+        let mut children = match result {
             Ok(shell_menu) => {
                 filling = shell_menu.filling.iter().map(|(ix, _)| *ix).collect();
                 menu.left_filling.clone_from(&filling);
@@ -232,14 +243,15 @@ impl Explorer {
             }
             Err(e) => vec![error_line(t!("menu.load_failed", error = e))],
         };
+        let inline_was_shown =
+            menu.inline_shell_start.is_some() && menu.geometry.borrow().panels.contains_key(&0);
+        if children.is_empty() && (menu.shell_slot.is_some() || inline_was_shown) {
+            children.push(placeholder(t!("menu.no_more_options")));
+        }
         if let Some(MenuEntry::Submenu { children: c, .. }) =
             menu.shell_slot.and_then(|ix| menu.entries.get_mut(ix))
         {
-            *c = if children.is_empty() {
-                vec![placeholder(t!("menu.no_more_options"))]
-            } else {
-                children
-            };
+            *c = children;
         } else if !children.is_empty() {
             // Append below the app commands so an open submenu or keyboard selection stays put.
             if !menu.entries.is_empty() {

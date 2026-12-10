@@ -1297,6 +1297,86 @@ fn shell_with_extra_commands(extra: u32) -> Arc<FakeShell> {
     shell
 }
 
+#[gpui::test]
+fn late_windows_commands_keep_the_classic_menu_and_its_click_targets_in_place(
+    cx: &mut TestAppContext,
+) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let shell = shell_with_extra_commands(30);
+    if let crate::shell::ShellMenuEntry::Item { label, .. } = &mut shell.extra_menu.lock()[0] {
+        *label =
+            "A Windows command with a much longer label than any of the built-in commands".into();
+    }
+    let (ready, gate) = flume::bounded(1);
+    *shell.menu_gate.lock() = Some(gate);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.simulate_keystrokes("home");
+    let at = point(px(1200.), px(850.));
+    let (x, y) = cx.update(|w, _| crate::popup::to_screen(w, at));
+    crate::popup::set_test_monitors(one_monitor(ScreenRect::new(0, 0, x + 8, y + 8)));
+    open_menu_at(&view, cx, at);
+    let (popup, before) = level_popup(&view, cx, 0).expect("menu on screen");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    let copy = drawn_in(&mut popup_cx, "menu-command-Copy").expect("Copy drawn");
+    let loading = t!("menu.loading_windows").into_owned();
+    assert!(menu_labels(&view, cx).unwrap().contains(&loading));
+    assert_eq!((before.right, before.bottom), (x, y));
+    highlight_row(cx, &t!("menu.copy"));
+    ready.send(()).unwrap();
+    wait_until(cx, &view, "Windows commands", |v| {
+        v.context_menu.open.as_ref().unwrap().shell_state().0
+    });
+    assert_eq!(level_popup(&view, cx, 0), Some((popup, before)));
+    assert_eq!(drawn_in(&mut popup_cx, "menu-command-Copy"), Some(copy));
+    assert_eq!(highlighted(cx).as_deref(), Some(t!("menu.copy").as_ref()));
+    assert!(!menu_labels(&view, cx).unwrap().contains(&loading));
+
+    cx.simulate_keystrokes("end");
+    cx.run_until_parked();
+    assert_eq!(highlighted(cx).as_deref(), Some("Command 29"));
+    let (offset, _, rows) = rows_scroll(&view, cx, 0);
+    assert!(offset < px(0.));
+    let last = drawn_in(&mut popup_cx, "menu-command-Shell(129)").expect("last command drawn");
+    assert_row_in_view(rows, last, "last Windows command");
+    press(&mut popup_cx, last.center());
+    wait_shell("clicked Windows command", || {
+        !shell.shell_invoked.lock().is_empty()
+    });
+    assert_eq!(shell.shell_invoked.lock()[0].1, 129);
+}
+
+#[gpui::test]
+fn classic_menu_fits_windows_commands_ready_before_release(cx: &mut TestAppContext) {
+    crate::popup::set_test_monitors(one_monitor(ScreenRect::new(0, 0, 2000, 2000)));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, shell_with_extra_commands(15), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    let event = super::right_press();
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| v.on_row_right_down(0, &event, window, cx));
+    });
+    wait_until(cx, &view, "Windows commands before release", |v| {
+        v.context_menu.early_shell_ready()
+    });
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.right_press_released(event.position, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    let labels = menu_labels(&view, cx).expect("open on release");
+    assert!(!labels.contains(&t!("menu.loading_windows").into_owned()));
+    let (popup, _) = level_popup(&view, cx, 0).expect("menu on screen");
+    let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+    let last = drawn_in(&mut popup_cx, "menu-command-Shell(114)").expect("last command drawn");
+    let (_, max, rows) = rows_scroll(&view, cx, 0);
+    assert_eq!(max, px(0.), "all Windows commands fit on the first paint");
+    assert_row_in_view(rows, last, "last Windows command");
+}
+
 /// "Show more options" with more commands than the screen has room for: kept on the screen,
 /// capped to it, and End reaches its last command, in view.
 #[gpui::test]
