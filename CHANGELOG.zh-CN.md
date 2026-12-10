@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.5 (2026-12-10)
+
+### 修复
+
+- Windows 10 风格的右键菜单在读取 Windows 命令时保持大小和位置。随后加载的命令可在同一个菜单中滚动查看。
+
 ## 0.1.4 (2026-12-07)
 
 ### 修复
