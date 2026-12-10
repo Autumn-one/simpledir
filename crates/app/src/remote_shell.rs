@@ -1288,11 +1288,12 @@ impl Shell for RemoteShell {
         paths: &[PathBuf],
         background: bool,
         extended: bool,
+        submenus: crate::shell::SubmenuRead,
     ) -> Result<ShellMenu, ShellError> {
         if paths.iter().any(|p| remote(p).is_some()) {
             return Err(ShellError::NotOnRemote);
         }
-        self.inner.shell_menu(paths, background, extended)
+        self.inner.shell_menu(paths, background, extended, submenus)
     }
     fn shell_menu_prefetch(&self) -> bool {
         self.inner.shell_menu_prefetch()

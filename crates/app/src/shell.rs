@@ -28,7 +28,7 @@ pub(crate) use crate::platform::types::{
     Access, ClipboardFiles, CloudScan, DragImage, DragImageRequest, DragOffers, FileDetails,
     FileOp, FolderVisit, Found, ItemFailure, Landing, NetConnect, OpOutcome, OpProgress, OsError,
     PdfRender, PickRequest, Placed, PutBack, RecycledItem, Seen, SettledOp, ShellMenu,
-    ShellMenuEntry, Undo, VolumeInfo, WindowRef, tidy_separators,
+    ShellMenuEntry, SubmenuRead, Undo, VolumeInfo, WindowRef, tidy_separators,
 };
 
 /// The system window GPUI draws `window` in, where the platform has one.
@@ -700,7 +700,7 @@ pub(crate) fn run_menu_verb(
             _ => None,
         })
     }
-    let menu = shell.shell_menu(paths, false, false)?;
+    let menu = shell.shell_menu(paths, false, false, SubmenuRead::Eager)?;
     let Some(id) = find(&menu.entries, verb) else {
         shell.release_shell_menu(menu.session);
         return Ok(false);
@@ -1070,6 +1070,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
         paths: &[PathBuf],
         background: bool,
         extended: bool,
+        submenus: SubmenuRead,
     ) -> Result<ShellMenu, ShellError>;
     /// Whether "More options" can be prefetched when the context menu opens. Only possible out of process;
     /// otherwise it is read when the user opens it.

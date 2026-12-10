@@ -398,6 +398,7 @@ impl Explorer {
             // unless it is open.
             let nothing = matches!(&filled.result, Ok(rows) if rows.is_empty());
             if nothing
+                && (menu.inline_shell.is_none() || open_path.len() > 1)
                 && menu.left_filling.contains(&filled.index)
                 && !menu.open.starts_with(&open_path)
             {

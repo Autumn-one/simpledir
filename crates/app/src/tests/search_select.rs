@@ -252,6 +252,38 @@ fn copy_and_delete_a_selection_from_two_folders(cx: &mut TestAppContext) {
     assert_eq!(sorted(back), both_reports());
 }
 
+/// A mixed search selection must not start a shell query on press if one hit is online-only.
+#[gpui::test]
+fn search_menu_waits_for_release_with_a_cloud_placeholder(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\s",
+        vec![
+            file("report-a.txt", 1),
+            Entry::new("report-b.txt", EntryKind::File, 1, None, 0x40_0000),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = search(cx, fs, Arc::clone(&shell), "report", 2);
+    click(cx, "name:report-a.txt", Modifiers::none());
+    cx.simulate_keystrokes("ctrl-a");
+    let event = right_press();
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.on_row_right_down(0, &event, window, cx);
+            assert!(v.context_menu.early.is_none());
+            v.right_press_released(event.position, window, cx);
+        });
+    });
+    wait_until(cx, &view, "menu on release", |v| {
+        v.context_menu
+            .open
+            .as_ref()
+            .is_some_and(|m| m.shell_state().0)
+    });
+    assert_eq!(shell.system_menus.lock()[0].len(), 2);
+}
+
 /// Right-click inside a selection from two folders keeps it: the menu is for both, the Windows
 /// menu is read for both, and a drag from either takes both.
 #[gpui::test]
@@ -262,7 +294,19 @@ fn the_menu_and_drag_take_a_selection_from_two_folders(cx: &mut TestAppContext) 
     let notes = hit_index(&view, cx, r"notes\report.txt");
     let top = hit_index(&view, cx, "report_top.txt");
 
-    right_click(&view, cx, Some(notes));
+    let event = right_press();
+    cx.update(|window, cx| view.update(cx, |v, cx| v.on_row_right_down(notes, &event, window, cx)));
+    wait_until(cx, &view, "read the local selection while held", |v| {
+        v.context_menu.early_shell_ready()
+    });
+    assert!(view.update(cx, |v, _| v.context_menu.open.is_none()));
+    cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            v.right_press_released(event.position, window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(shell.system_menus.lock().len(), 1);
     assert_eq!(
         selected(&view, cx),
         [r"docs\report.txt", r"notes\report.txt"]

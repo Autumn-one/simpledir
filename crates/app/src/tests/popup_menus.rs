@@ -1347,18 +1347,12 @@ fn late_windows_commands_keep_the_classic_menu_and_its_click_targets_in_place(
     assert_eq!(shell.shell_invoked.lock()[0].1, 129);
 }
 
-#[gpui::test]
-fn classic_menu_fits_windows_commands_ready_before_release(cx: &mut TestAppContext) {
-    crate::popup::set_test_monitors(one_monitor(ScreenRect::new(0, 0, 2000, 2000)));
-    let fs = FakeFs::new();
-    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
-    let (view, cx) = setup(cx, fs, shell_with_extra_commands(15), r"C:\m");
-    wait_until(cx, &view, "load", loaded(r"C:\m"));
+fn open_ready_menu(view: &Entity<Explorer>, cx: &mut VisualTestContext) {
     let event = super::right_press();
     cx.update(|window, cx| {
         view.update(cx, |v, cx| v.on_row_right_down(0, &event, window, cx));
     });
-    wait_until(cx, &view, "Windows commands before release", |v| {
+    wait_until(cx, view, "Windows commands before release", |v| {
         v.context_menu.early_shell_ready()
     });
     cx.update(|window, cx| {
@@ -1367,6 +1361,66 @@ fn classic_menu_fits_windows_commands_ready_before_release(cx: &mut TestAppConte
         });
     });
     cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_downward_menu_grows_once_and_keeps_a_pressed_row_in_place(cx: &mut TestAppContext) {
+    crate::popup::set_test_monitors(one_monitor(ScreenRect::new(0, 0, 2000, 2400)));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let shell = shell_with_extra_commands(30);
+    let (ready, gate) = flume::bounded(1);
+    *shell.menu_gate.lock() = Some(gate);
+    let (view, cx) = setup(cx, fs, shell, r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    cx.simulate_keystrokes("home");
+    let at = point(px(240.), px(80.));
+    let screen_at = cx.update(|w, _| crate::popup::to_screen(w, at));
+    let mut previous_reserve = None;
+    for held in [false, true] {
+        open_menu_at(&view, cx, at);
+        let (popup, before) = level_popup(&view, cx, 0).expect("placed");
+        assert_eq!((before.left, before.top), screen_at);
+        let mut popup_cx = VisualTestContext::from_window(popup, &cx.cx);
+        let copy = drawn_in(&mut popup_cx, "menu-command-Copy").unwrap();
+        if held {
+            assert!(
+                before.height() > previous_reserve.unwrap(),
+                "the previous long menu informed this opening"
+            );
+            popup_cx.simulate_mouse_down(copy.center(), MouseButton::Left, Modifiers::none());
+        }
+        previous_reserve = Some(before.height());
+        ready.send(()).unwrap();
+        wait_until(cx, &view, "Windows commands", |v| {
+            v.context_menu.open.as_ref().unwrap().shell_state().0
+        });
+        let (_, after) = level_popup(&view, cx, 0).unwrap();
+        assert_eq!(
+            (after.left, after.top, after.right),
+            (before.left, before.top, before.right)
+        );
+        assert_eq!(drawn_in(&mut popup_cx, "menu-command-Copy"), Some(copy));
+        if held {
+            assert_eq!(after, before);
+            popup_cx.simulate_mouse_up(copy.center(), MouseButton::Left, Modifiers::none());
+        } else {
+            assert!(after.bottom > before.bottom);
+            assert_eq!(rows_scroll(&view, cx, 0).1, px(0.), "all late rows fit");
+            cx.simulate_keystrokes("escape");
+        }
+        cx.run_until_parked();
+    }
+}
+
+#[gpui::test]
+fn classic_menu_fits_windows_commands_ready_before_release(cx: &mut TestAppContext) {
+    crate::popup::set_test_monitors(one_monitor(ScreenRect::new(0, 0, 2000, 2000)));
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, fs, shell_with_extra_commands(15), r"C:\m");
+    wait_until(cx, &view, "load", loaded(r"C:\m"));
+    open_ready_menu(&view, cx);
     let labels = menu_labels(&view, cx).expect("open on release");
     assert!(!labels.contains(&t!("menu.loading_windows").into_owned()));
     let (popup, _) = level_popup(&view, cx, 0).expect("menu on screen");
@@ -1459,7 +1513,7 @@ fn a_menu_that_fits_is_not_capped_and_does_not_scroll(cx: &mut TestAppContext) {
     fs.insert_dir(r"C:\m", vec![file("a.txt", 1)]);
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\m");
     wait_until(cx, &view, "load", loaded(r"C:\m"));
-    right_click(&view, cx, Some(0));
+    open_ready_menu(&view, cx);
     let (_, roomy) = level_popup(&view, cx, 0).expect("placed");
     let at = cx.update(|window, _| crate::popup::to_screen(window, point(px(300.), px(200.))));
     assert_eq!((roomy.left, roomy.top), at, "at the pointer");
@@ -1469,7 +1523,7 @@ fn a_menu_that_fits_is_not_capped_and_does_not_scroll(cx: &mut TestAppContext) {
     // A screen with just room for it below the pointer, and its shadow.
     let work = ScreenRect::new(0, 0, 1600, roomy.bottom + 60);
     crate::popup::set_test_monitors(one_monitor(work));
-    right_click(&view, cx, Some(0));
+    open_ready_menu(&view, cx);
     let (_, placed) = level_popup(&view, cx, 0).expect("placed");
     assert_eq!(placed, roomy, "same place and size");
     let (offset, max, rows) = rows_scroll(&view, cx, 0);

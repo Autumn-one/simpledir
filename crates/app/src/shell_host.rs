@@ -62,7 +62,7 @@ use serde::{Deserialize, Serialize};
 use crate::platform::context_menu::ReadTiming;
 use crate::shell::MenuHandler;
 use crate::shell::WindowRef;
-use crate::shell::{ShellError, ShellMenu, ShellMenuEntry};
+use crate::shell::{ShellError, ShellMenu, ShellMenuEntry, SubmenuRead};
 
 /// Starts simpledir.exe as a menu host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--shell-host";
@@ -103,6 +103,8 @@ enum HostRequest {
         /// Labels of submenus left to fill right after the menu is in ([`Learned::slow`]).
         #[serde(default)]
         defer: Vec<String>,
+        #[serde(default)]
+        submenus: SubmenuRead,
     },
     /// What a spare reads to warm up (paths, empty space of the folder): sent as it starts, before
     /// anything else. Not a request: the spare stays one.
@@ -269,10 +271,11 @@ where
                     background,
                     extended,
                     defer,
+                    submenus,
                 } => HostReply {
                     id,
                     result: if Some(i) == last_query {
-                        read_watched(&watch, &paths, background, extended, &defer)
+                        read_watched(&watch, &paths, background, extended, &defer, submenus)
                     } else {
                         Err(SUPERSEDED.into())
                     },
@@ -537,8 +540,9 @@ fn read_menu(
     background: bool,
     extended: bool,
     defer: &[String],
+    submenus: SubmenuRead,
 ) -> Result<Reply, String> {
-    crate::platform::context_menu::query_timed(paths, background, extended, defer)
+    crate::platform::context_menu::query_timed(paths, background, extended, defer, submenus)
         .map(|(menu, timing)| Reply::Menu { menu, timing })
         .map_err(|e| e.to_string())
 }
@@ -550,9 +554,10 @@ fn read_watched(
     background: bool,
     extended: bool,
     defer: &[String],
+    submenus: SubmenuRead,
 ) -> Result<Reply, String> {
     let _ = watch.send(true);
-    let read = read_menu(paths, background, extended, defer);
+    let read = read_menu(paths, background, extended, defer, submenus);
     let _ = watch.send(false);
     read
 }
@@ -1535,18 +1540,27 @@ pub(crate) fn query(
     paths: &[PathBuf],
     background: bool,
     extended: bool,
+    submenus: SubmenuRead,
 ) -> Result<ShellMenu, ShellError> {
     if !isolated() {
-        return crate::platform::context_menu::query(paths, background, extended)
-            .map_err(ShellError::from);
+        return crate::platform::context_menu::query_timed(
+            paths,
+            background,
+            extended,
+            &[],
+            submenus,
+        )
+        .map(|(menu, _)| menu)
+        .map_err(ShellError::from);
     }
-    query_host(paths, background, extended)
+    query_host(paths, background, extended, submenus)
 }
 
 fn query_host(
     paths: &[PathBuf],
     background: bool,
     extended: bool,
+    submenus: SubmenuRead,
 ) -> Result<ShellMenu, ShellError> {
     // A spare warms up with this kind of item. Not one on the network: a share gone meanwhile
     // would hold the spare's warm-up up.
@@ -1567,6 +1581,7 @@ fn query_host(
             background,
             extended,
             defer,
+            submenus,
         })?;
         h.reads += 1;
         Ok((h.generation, wait, Arc::clone(&h.whole)))
@@ -1984,6 +1999,7 @@ mod tests {
                 background: false,
                 extended: false,
                 defer: Vec::new(),
+                submenus: SubmenuRead::Eager,
             })
             .unwrap();
             input.push('\n');
@@ -2041,6 +2057,7 @@ mod tests {
             background: false,
             extended: false,
             defer: Vec::new(),
+            submenus: SubmenuRead::Eager,
         })
         .unwrap()
             + "\n";
@@ -2106,6 +2123,7 @@ mod tests {
                 background: false,
                 extended: false,
                 defer: Vec::new(),
+                submenus: SubmenuRead::Eager,
             },
             1,
         );
@@ -2339,6 +2357,7 @@ mod tests {
             background: false,
             extended: false,
             defer: Vec::new(),
+            submenus: SubmenuRead::Eager,
         })
         .unwrap();
         input.push('\n');

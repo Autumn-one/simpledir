@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnimationExt, AnyElement, AnyWindowHandle, App, ClickEvent, Context, ElementId, HighlightStyle,
-    InteractiveElement, IntoElement, MouseDownEvent, ParentElement, Pixels, SharedString,
+    InteractiveElement, IntoElement, MouseDownEvent, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, StyledText, UnderlineStyle, WeakEntity, Window, canvas,
     div, img, prelude::FluentBuilder, px, svg,
 };
@@ -135,9 +135,9 @@ impl Explorer {
         {
             let content: crate::popup::Content = {
                 let (this, path) = (this.clone(), path.clone());
-                Rc::new(move |max_h, window, cx| {
+                Rc::new(move |popup, window, cx| {
                     this.update(cx, |this, cx| {
-                        this.render_menu_popup(serial, &path, max_h, window, cx)
+                        this.render_menu_popup(serial, &path, popup, window, cx)
                     })
                     .ok()
                     .flatten()
@@ -226,7 +226,7 @@ impl Explorer {
         &self,
         serial: u64,
         path: &[usize],
-        max_h: Pixels,
+        popup: &crate::popup::PopupState,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -244,7 +244,7 @@ impl Explorer {
             .join(".");
         if let Some(menu) = self.context_menu.open.as_ref().filter(shows) {
             // Fades in; replays when switching submenus.
-            let panel = Self::render_menu_panel(menu, level, &pinned, max_h, cx);
+            let panel = Self::render_menu_panel(menu, level, &pinned, popup, cx);
             return Some(
                 panel
                     .with_animation(
@@ -263,7 +263,7 @@ impl Explorer {
             .filter(shows)?;
         // Dismissed: presses already go to what is below while it fades.
         crate::popup::pass_mouse_through(window);
-        let panel = Self::render_menu_panel(ghost, level, &pinned, max_h, cx);
+        let panel = Self::render_menu_panel(ghost, level, &pinned, popup, cx);
         Some(crate::motion::leave(
             panel,
             ElementId::Name(format!("menu-{serial}-{id}-leave").into()),
@@ -278,7 +278,7 @@ impl Explorer {
         menu: &ContextMenu,
         level: usize,
         pinned: &[String],
-        max_h: Pixels,
+        popup: &crate::popup::PopupState,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let entries = menu.level(level);
@@ -308,16 +308,14 @@ impl Explorer {
             .collect();
         let footer = rows.split_off(footer_start(entries));
         let geometry = Rc::clone(&menu.geometry);
-        let inline = level == 0 && menu.inline_shell_start.is_some();
-        let first_size = if inline {
-            geometry.borrow().panels.get(&level).map(|panel| panel.size)
-        } else {
-            None
-        };
-        if inline && menu.shell_request.is_some() {
-            // The loading row and two more rows make room for the first Windows commands.
-            rows.push(div().h(theme::h_ctl_xs() * 2.).into_any_element());
-        }
+        let inline = menu.inline_shell.as_ref().filter(|_| level == 0);
+        let first_size = inline.and_then(|_| geometry.borrow().panels.get(&level).map(|p| p.size));
+        let height = inline.and_then(|section| match first_size {
+            Some(size) => Some(section.height.unwrap_or(size.height)),
+            None if menu.shell_request.is_some() => Some(section.pending_height(menu, popup)),
+            None => None,
+        });
+        let scroll = menu.scroll(level);
         // A level taller than the screen is capped at `max_h`: its rows scroll, and the buttons
         // at its bottom stay in view under them. One that fits lays out as a plain stack.
         let classic = menu.style == ContextMenuStyle::Windows10;
@@ -328,8 +326,18 @@ impl Explorer {
             .occlude()
             .min_w(crate::theme::scaled_px(if classic { 200. } else { 240. }))
             .max_w(crate::theme::scaled_px(420.))
-            .max_h(max_h)
-            .when_some(first_size, |panel, size| panel.w(size.width).h(size.height))
+            .max_h(popup.max_height())
+            .when_some(first_size, |panel, size| panel.w(size.width))
+            .when_some(height, Styled::h)
+            .when(inline.is_some(), |panel| {
+                let pressed = Rc::clone(&geometry);
+                let scrolled = Rc::clone(&geometry);
+                panel
+                    .capture_any_mouse_down(move |_, _, _| {
+                        pressed.borrow_mut().root_interacted = true;
+                    })
+                    .on_scroll(move |_, _, _| scrolled.borrow_mut().root_interacted = true)
+            })
             .flex()
             .flex_col()
             .ui_font()
@@ -353,7 +361,7 @@ impl Explorer {
                 .left_0()
                 .size_full(),
             )
-            // One child per entry, before any trailing loading space, so scroll indexes match.
+            // One child per entry so keyboard scroll indexes match.
             // The measuring canvas stays outside: inside, set off by the padding, it made a level
             // that fits scroll by that much.
             .child(
@@ -361,10 +369,11 @@ impl Explorer {
                     .id(("context-menu-rows", level))
                     .min_h_0()
                     .overflow_y_scroll()
-                    .track_scroll(&menu.scroll(level))
+                    .track_scroll(&scroll)
                     .children(rows),
             )
             .when(!footer.is_empty(), |d| d.child(div().flex_none().children(footer)))
+            .when(inline.is_some(), |d| d.child(scroll_hints(scroll)))
     }
 
     /// Bottom row of icon buttons: icon above label, equal widths. Resting on one closes a
@@ -651,6 +660,37 @@ impl Explorer {
             .when(submenu, |d| d.child(submenu_chevron(chevron_left)))
             .into_any_element()
     }
+}
+
+/// Paint over the edges of the scroll viewport without registering a hitbox over menu rows.
+fn scroll_hints(scroll: gpui::ScrollHandle) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, (), window, _| {
+            let bounds = scroll.bounds();
+            let height = theme::s_4().min(bounds.size.height / 2.);
+            let offset = -scroll.offset().y;
+            let max = scroll.max_offset().y;
+            let ink = gpui::linear_color_stop(theme::wash_strong(), 0.);
+            let clear = gpui::linear_color_stop(gpui::transparent_black(), 1.);
+            for (visible, y, angle) in [
+                (offset > px(0.5), bounds.top(), 180.),
+                (max - offset > px(0.5), bounds.bottom() - height, 0.),
+            ] {
+                if visible {
+                    let strip = gpui::Bounds::new(
+                        gpui::point(bounds.left(), y),
+                        gpui::size(bounds.size.width, height),
+                    );
+                    window.paint_quad(gpui::fill(strip, gpui::linear_gradient(angle, ink, clear)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
 }
 
 /// Where the part of a level that stays in view while its rows scroll begins: the row of icon

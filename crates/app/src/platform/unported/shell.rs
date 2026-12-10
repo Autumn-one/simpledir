@@ -83,6 +83,7 @@ impl Shell for SystemShell {
         _paths: &[PathBuf],
         _background: bool,
         _extended: bool,
+        _submenus: crate::shell::SubmenuRead,
     ) -> Result<ShellMenu, ShellError> {
         Err(ShellError::Unsupported)
     }

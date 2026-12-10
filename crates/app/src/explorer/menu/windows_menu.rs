@@ -160,10 +160,15 @@ impl Explorer {
             return;
         };
         let extended = menu.extended;
+        let submenus = if menu.style == ContextMenuStyle::Windows10 {
+            crate::shell::SubmenuRead::OnOpen
+        } else {
+            crate::shell::SubmenuRead::Eager
+        };
         let request = next_request();
         menu.shell_request = Some(request);
         if menu.style == ContextMenuStyle::Windows10 {
-            menu.inline_shell_start = Some(menu.entries.len());
+            menu.inline_shell = Some(self.context_menu.heights.section(menu));
             if !menu.entries.is_empty() {
                 menu.entries.push(MenuEntry::Separator);
             }
@@ -173,7 +178,7 @@ impl Explorer {
         let tx = self.events_tx.clone();
         spawn_thread("shell-menu", move || {
             let started = Instant::now();
-            let result = shell.shell_menu(&paths, background, extended);
+            let result = shell.shell_menu(&paths, background, extended, submenus);
             // What a slow menu was waiting on can be named from the log (#278).
             if let Ok(menu) = &result {
                 let names: Vec<&str> = menu.filling.iter().map(|(_, l)| l.as_str()).collect();
@@ -215,8 +220,8 @@ impl Explorer {
         };
         menu.shell_request = None;
         menu.whole_request = Some(request);
-        if let Some(start) = menu.inline_shell_start {
-            menu.entries.truncate(start);
+        if let Some(section) = &menu.inline_shell {
+            menu.entries.truncate(section.start);
         }
         let hint =
             menu.shell_slot.is_some() && !SettingsStore::global(cx).read(cx).settings.pin_hint_seen;
@@ -231,6 +236,9 @@ impl Explorer {
                     .into_iter()
                     .map(|e| MenuEntry::from_shell_in(e, &[], None))
                     .collect();
+                if menu.inline_shell.is_some() {
+                    self.context_menu.heights.record(menu, &entries);
+                }
                 if !entries.is_empty() && hint {
                     // Once: what the pins next to the commands do.
                     menu.pin_hint = true;
@@ -244,7 +252,7 @@ impl Explorer {
             Err(e) => vec![error_line(t!("menu.load_failed", error = e))],
         };
         let inline_was_shown =
-            menu.inline_shell_start.is_some() && menu.geometry.borrow().panels.contains_key(&0);
+            menu.inline_shell.is_some() && menu.geometry.borrow().panels.contains_key(&0);
         if children.is_empty() && (menu.shell_slot.is_some() || inline_was_shown) {
             children.push(placeholder(t!("menu.no_more_options")));
         }
@@ -259,6 +267,7 @@ impl Explorer {
             }
             menu.entries.extend(children);
         }
+        menu.fit_inline_commands();
         menu.apply_send_to();
         let pinned = SettingsStore::global(cx)
             .read(cx)

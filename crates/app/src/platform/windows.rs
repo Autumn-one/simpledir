@@ -1278,9 +1278,10 @@ impl Shell for WinShell {
         paths: &[PathBuf],
         background: bool,
         extended: bool,
+        submenus: crate::shell::SubmenuRead,
     ) -> Result<crate::shell::ShellMenu, ShellError> {
         debug_assert!(!arke_core::fs::is_ui_thread());
-        crate::shell_host::query(paths, background, extended)
+        crate::shell_host::query(paths, background, extended, submenus)
     }
 
     fn shell_menu_prefetch(&self) -> bool {

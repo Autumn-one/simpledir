@@ -143,6 +143,16 @@ impl ItemFailure {
     }
 }
 
+/// When to initialize nested Windows menus during a shell query.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum SubmenuRead {
+    /// Read the tree, including commands that can be pinned from nested menus.
+    #[default]
+    Eager,
+    /// Return each level immediately and initialize a child when it opens.
+    OnOpen,
+}
+
 /// The "More options" menu read from the Windows context menu. Read in a separate process and sent back serialized.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ShellMenu {

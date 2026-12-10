@@ -46,6 +46,7 @@ mod build;
 mod commands;
 mod drop_parts;
 mod keys;
+mod layout;
 mod lazy;
 mod parts;
 mod render;
@@ -644,6 +645,7 @@ fn item_if(
 struct MenuGeometry {
     rows: HashMap<usize, Bounds<Pixels>>,
     panels: HashMap<usize, Bounds<Pixels>>,
+    root_interacted: bool,
 }
 
 /// The window a menu level is drawn in (`popup.rs`), and the open submenus that lead to it.
@@ -688,9 +690,8 @@ pub(crate) struct ContextMenu {
     shell_session: Option<u64>,
     /// "Show more options" still loading: id of this request.
     shell_request: Option<u64>,
-    /// First row of the inline Windows section, including its separator. The root popup keeps
-    /// its first painted size while these rows are replaced or filled.
-    inline_shell_start: Option<usize>,
+    /// The classic root's inline Windows section and the space reserved for it.
+    inline_shell: Option<layout::InlineShell>,
     /// The request the whole Windows menu came in for, once it is in: a command pinned from it
     /// learns its source at once (`toggle_shell_pin`).
     whole_request: Option<u64>,
@@ -753,6 +754,7 @@ pub(crate) struct ContextMenu {
 /// fading out once dismissed.
 #[derive(Default)]
 pub(crate) struct Menus {
+    heights: layout::MenuHeights,
     /// The menu shown.
     pub(crate) open: Option<ContextMenu>,
     /// The menu for a right press on an item, made on the press so the Windows menu is read
@@ -827,7 +829,7 @@ impl ContextMenu {
             from_quick_look: false,
             shell_session: None,
             shell_request: None,
-            inline_shell_start: None,
+            inline_shell: None,
             whole_partial: false,
             send_to: None,
             left_filling: Vec::new(),

@@ -1089,6 +1089,7 @@ impl Shell for FakeShell {
         paths: &[PathBuf],
         background: bool,
         extended: bool,
+        _submenus: crate::shell::SubmenuRead,
     ) -> Result<crate::shell::ShellMenu, ShellError> {
         use crate::shell::ShellMenuEntry as E;
         self.menu_extended.lock().push(extended);

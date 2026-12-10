@@ -52,9 +52,7 @@ impl Explorer {
         // The menu opens on release (`right_press_released`), so the press can still become a
         // right-button drag. It is made now, so what it reads from Windows is under way (#278).
         self.note_right_press(event.position, cx);
-        if !self.search.mode {
-            self.make_early_menu(event.modifiers.shift, cx);
-        }
+        self.make_early_menu(event.modifiers.shift, cx);
     }
 
     /// Right-click on empty space: clear the selection and show the folder menu.
@@ -149,7 +147,10 @@ impl Explorer {
                 if let Some(early) = other {
                     self.drop_early_menu(early);
                 }
-                (self.make_context_menu(position, extended, cx), Vec::new())
+                (
+                    self.make_context_menu(position, extended, targets, cx),
+                    Vec::new(),
+                )
             }
         };
         menu.position = position;
@@ -234,7 +235,30 @@ impl Explorer {
         if !self.services.shell.shell_menu_prefetch() {
             return;
         }
-        let menu = self.make_context_menu(Point::default(), shift, cx);
+        let targets = if self.search.mode {
+            let hits = self.selected_hits();
+            // Read the local drive table once, even for a selection spanning many folders.
+            // A UNC share or remote URL has no drive letter. Verbatim drive paths do.
+            let mapped: Vec<_> = crate::platform::sys::network_drive_roots()
+                .iter()
+                .filter_map(|path| crate::global_search::drive_of(path))
+                .collect();
+            if hits.is_empty()
+                || hits.iter().any(|(path, hit)| {
+                    hit.entry.is_cloud_placeholder()
+                        || crate::global_search::drive_of(path)
+                            .is_none_or(|drive| mapped.contains(&drive))
+                })
+            {
+                return;
+            }
+            hits.into_iter()
+                .map(|(path, hit)| (path, hit.entry.is_dir_like()))
+                .collect()
+        } else {
+            self.menu_targets()
+        };
+        let menu = self.make_context_menu(Point::default(), shift, targets, cx);
         if menu.shell_request.is_some() {
             self.context_menu.early = Some(EarlyMenu {
                 menu,
@@ -285,9 +309,9 @@ impl Explorer {
         &mut self,
         position: Point<Pixels>,
         extended: bool,
+        targets: Vec<(PathBuf, bool)>,
         cx: &mut Context<Self>,
     ) -> ContextMenu {
-        let targets = self.menu_targets();
         let pinned = {
             let store = SettingsStore::global(cx);
             let settings = &store.read(cx).settings;

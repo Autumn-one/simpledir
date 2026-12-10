@@ -965,7 +965,7 @@ impl DriveTarget {
 }
 
 /// Drive letter of a path (`C:\Users` to `C`).
-fn drive_of(path: &std::path::Path) -> Option<char> {
+pub(crate) fn drive_of(path: &std::path::Path) -> Option<char> {
     use std::path::{Component, Prefix};
     let Some(Component::Prefix(prefix)) = path.components().next() else {
         return None;

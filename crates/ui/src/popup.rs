@@ -240,9 +240,8 @@ impl Group {
     }
 }
 
-/// What a popup draws: its panel, given the tallest it may be. `None` once the menu (or this
-/// level of it) is gone, and the popup closes.
-pub type Content = Rc<dyn Fn(Pixels, &mut Window, &mut App) -> Option<AnyElement>>;
+/// Builds the panel using its monitor and placement. Returning `None` closes this popup.
+pub type Content = Rc<dyn Fn(&PopupState, &mut Window, &mut App) -> Option<AnyElement>>;
 /// Closes the menu, for a press beside the panel (on its shadow), which counts as outside it.
 pub type Dismiss = Rc<dyn Fn(&mut App)>;
 
@@ -352,7 +351,6 @@ impl PopupState {
     }
 
     /// The panel's place on the screen (physical pixels), once placed.
-    #[cfg(any(test, feature = "test-support"))]
     pub const fn placed(&self) -> Option<ScreenRect> {
         self.placed.get()
     }
@@ -373,9 +371,21 @@ impl PopupState {
     }
 
     /// The tallest the panel may be: its monitor's work area, less the room for the shadow.
-    fn max_height(&self) -> Pixels {
+    pub fn max_height(&self) -> Pixels {
         let monitor = self.monitor.get();
         px(monitor.work.height() as f32 / monitor.scale - SHADOW_TOP - SHADOW_BOTTOM)
+    }
+
+    /// Logical space above and below a screen coordinate on this popup's monitor. Round down
+    /// so a menu sized to one side still fits after its size is rounded up to physical pixels.
+    pub fn room_around_y(&self, y: i32) -> (Pixels, Pixels) {
+        let monitor = self.monitor.get();
+        let y = y.clamp(monitor.work.top, monitor.work.bottom);
+        let logical = |physical: i32| px((physical as f32 / monitor.scale).floor());
+        (
+            logical(y - monitor.work.top),
+            logical(monitor.work.bottom - y),
+        )
     }
 
     /// Where the panel goes for a panel of `panel` size, and whether it opens to the left.
@@ -679,10 +689,10 @@ impl Single {
     ) {
         let serial = self.serial;
         let this = cx.weak_entity();
-        let content: Content = Rc::new(move |max_h, window, cx| {
+        let content: Content = Rc::new(move |state, window, cx| {
             this.update(cx, |owner, cx| {
                 if slot(owner).is_some_and(|single| single.serial == serial) {
-                    content(owner, max_h, window, cx)
+                    content(owner, state.max_height(), window, cx)
                 } else {
                     None
                 }
@@ -811,7 +821,7 @@ impl Render for PopupView {
                 let _ = owner.update(cx, |_, window, _| window.refresh());
             });
         }
-        let Some(content) = (self.content)(self.state.max_height(), window, cx) else {
+        let Some(content) = (self.content)(&self.state, window, cx) else {
             window.remove_window();
             return div().into_any_element();
         };

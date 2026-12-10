@@ -61,7 +61,7 @@ use crate::error::PlatformError;
 use crate::menu_handler::{HandlerKind, MenuHandler};
 use crate::types::Access;
 use crate::types::WindowRef;
-use crate::types::{ShellMenu, ShellMenuEntry, tidy_separators};
+use crate::types::{ShellMenu, ShellMenuEntry, SubmenuRead, tidy_separators};
 use arke_core::wide;
 
 /// Registry and packaged-app commands read on their own (#278).
@@ -106,6 +106,7 @@ enum Request {
         /// Labels of submenus left to fill right after the menu is in, not asked to fill now
         /// ([`Reader::defer`]).
         defer: Vec<String>,
+        submenus: SubmenuRead,
         done: flume::Sender<Result<(ShellMenu, ReadTiming), PlatformError>>,
     },
     /// One extension's menu (on a thread of its own).
@@ -151,6 +152,7 @@ struct Lazy {
     /// Position in its parent, for `WM_INITMENUPOPUP`.
     pos: u32,
     depth: usize,
+    submenus: SubmenuRead,
 }
 
 /// A menu waiting for a choice. Frees the HMENU and PIDLs on drop.
@@ -447,7 +449,7 @@ pub fn query(
     background: bool,
     extended: bool,
 ) -> Result<ShellMenu, PlatformError> {
-    query_timed(paths, background, extended, &[]).map(|(menu, _)| menu)
+    query_timed(paths, background, extended, &[], SubmenuRead::Eager).map(|(menu, _)| menu)
 }
 
 /// [`query`], and how long the read took and where. Submenus labelled as in `defer` are not asked
@@ -459,6 +461,7 @@ pub fn query_timed(
     background: bool,
     extended: bool,
     defer: &[String],
+    submenus: SubmenuRead,
 ) -> Result<(ShellMenu, ReadTiming), PlatformError> {
     let thread = menu_thread().ok_or(PlatformError::MenuThreadStart)?;
     let (done, result) = flume::bounded(1);
@@ -467,6 +470,7 @@ pub fn query_timed(
         background,
         extended,
         defer: defer.to_vec(),
+        submenus,
         done,
     })?;
     result
@@ -605,12 +609,13 @@ fn handle(request: Request, window: HWND) {
             background,
             extended,
             defer,
+            submenus,
             done,
         } => {
             CURRENT.with(|c| c.borrow_mut().take());
             stuck::begin();
             stuck::stall_for_testing(&paths);
-            let built = build(&paths, background, extended, &defer, window);
+            let built = build(&paths, background, extended, &defer, submenus, window);
             stuck::end();
             let _ = done.send(built);
         }
@@ -815,6 +820,7 @@ fn build(
     background: bool,
     extended: bool,
     defer: &[String],
+    submenus: SubmenuRead,
     window: HWND,
 ) -> Result<(ShellMenu, ReadTiming), PlatformError> {
     if paths.is_empty() {
@@ -847,6 +853,7 @@ fn build(
         menu_directory(paths, background),
         query_flags(extended),
         defer,
+        submenus,
     )?;
     timing.read_ms = millis(started.elapsed());
     Ok((menu, timing))
@@ -950,7 +957,16 @@ fn fill(
     directory: Vec<u16>,
     flags: u32,
 ) -> Result<ShellMenu, PlatformError> {
-    fill_timed(menu, owner, pidls, directory, flags, &[]).map(|(menu, _)| menu)
+    fill_timed(
+        menu,
+        owner,
+        pidls,
+        directory,
+        flags,
+        &[],
+        SubmenuRead::Eager,
+    )
+    .map(|(menu, _)| menu)
 }
 
 /// [`fill`], leaving the submenus labelled as in `defer` to fill right after
@@ -963,6 +979,7 @@ fn fill_timed(
     directory: Vec<u16>,
     flags: u32,
     defer: &[String],
+    submenus: SubmenuRead,
 ) -> Result<(ShellMenu, ReadTiming), PlatformError> {
     // SAFETY: creates an empty popup menu; Session calls DestroyMenu.
     let hmenu = unsafe { CreatePopupMenu() }?;
@@ -985,6 +1002,7 @@ fn fill_timed(
     stuck::phase(|| stuck::Phase::Reading);
     let mut reader = Reader::new(&session.menu, 0);
     reader.defer = defer;
+    reader.submenus = submenus;
     let entries = reader.read_menu(hmenu, 0);
     session.lazy = reader.lazy;
     let result = ShellMenu {
@@ -1163,6 +1181,7 @@ fn fill_lazy(session: u64, index: u32) -> Result<Vec<ShellMenuEntry>, PlatformEr
     // reach it through the window procedure.
     init_submenu(&menu, lazy.hmenu, lazy.pos, true);
     let mut reader = Reader::new(&menu, known);
+    reader.submenus = lazy.submenus;
     let entries = reader.read_menu(lazy.hmenu, lazy.depth);
     CURRENT.with(|c| {
         if let Some(s) = c.borrow_mut().as_mut().filter(|s| s.id == session) {
@@ -1187,6 +1206,7 @@ struct Reader<'a> {
     /// to fill right after the menu is in, like one still filling, and the menu doesn't wait on
     /// them (#726). File Explorer fills a submenu only when it opens.
     defer: &'a [String],
+    submenus: SubmenuRead,
     /// Submenus that took [`SLOW_SUBMENU`] or more to fill when asked ([`ReadTiming::submenus`]).
     slow: Vec<(String, u64)>,
 }
@@ -1201,6 +1221,7 @@ impl<'a> Reader<'a> {
             partial: false,
             filling: Vec::new(),
             defer: &[],
+            submenus: SubmenuRead::Eager,
             slow: Vec::new(),
         }
     }
@@ -1281,7 +1302,9 @@ impl<'a> Reader<'a> {
             // (#726).
             let deferred = !send_to && self.defer.contains(&label);
             let asked = Instant::now();
-            let settled = send_to
+            let on_open = self.submenus == SubmenuRead::OnOpen;
+            let settled = on_open
+                || send_to
                 || !deferred && {
                     stuck::phase(|| stuck::Phase::Submenu(label.clone()));
                     let settled = init_submenu(menu, info.hSubMenu, pos, false);
@@ -1293,7 +1316,7 @@ impl<'a> Reader<'a> {
                 self.slow.push((label.clone(), millis(took)));
             }
             self.partial |= !settled;
-            let children = if send_to || !settled {
+            let children = if on_open || send_to || !settled {
                 Vec::new()
             } else {
                 self.read_menu(info.hSubMenu, depth + 1)
@@ -1303,6 +1326,7 @@ impl<'a> Reader<'a> {
             // at all is one its extension fills on opening.
             if children.is_empty()
                 && settled
+                && !on_open
                 && !send_to
                 && !keeps_for_opening(item_count(info.hSubMenu))
             {
@@ -1315,6 +1339,7 @@ impl<'a> Reader<'a> {
                     hmenu: info.hSubMenu,
                     pos,
                     depth: depth + 1,
+                    submenus: self.submenus,
                 });
                 u32::try_from(self.first_lazy + self.lazy.len() - 1).unwrap_or(u32::MAX)
             });
@@ -2059,6 +2084,18 @@ mod tests {
         assert_eq!(reader.filling, [(0, "Open with".to_owned())]);
         assert!(reader.slow.is_empty());
         assert!(reader.partial);
+
+        // An inline menu needs no learned labels and queues no background fills, even for
+        // a submenu whose handle already contains readable items.
+        let mut reader = Reader::new(&menu, 0);
+        reader.submenus = SubmenuRead::OnOpen;
+        let entries = reader.read_menu(*top, 0);
+        assert!(
+            matches!(&entries[..], [ShellMenuEntry::Submenu { children, lazy: Some(0), .. }] if children.is_empty())
+        );
+        assert!(reader.filling.is_empty());
+        assert!(reader.slow.is_empty());
+        assert_eq!(reader.lazy[0].submenus, SubmenuRead::OnOpen);
     }
 
     fn popup() -> HMENU {
