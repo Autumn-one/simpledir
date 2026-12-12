@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 根据 `.changeset/` 中的文件生成；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.7 (2026-12-12)
+
+### 修复
+
+- 在文件夹中粘贴截图或复制的图片即可保存为文件。Windows 位图会保存为 PNG。来源应用提供媒体数据时，也可以粘贴 WAV 音频和 MP4 或 AVI 视频。
+
 ## 0.1.6 (2026-12-11)
 
 ### 修复

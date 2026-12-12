@@ -2,6 +2,12 @@
 
 由 `cargo xtask version` 從 `.changeset/` 的檔案產生；英文版是 [CHANGELOG.md](CHANGELOG.md)。
 
+## 0.1.7 (2026-12-12)
+
+### 修正
+
+- 在資料夾中貼上螢幕擷取畫面或複製的圖片即可存成檔案。Windows 點陣圖會存成 PNG。來源應用程式提供媒體資料時，也可貼上 WAV 音訊和 MP4 或 AVI 影片。
+
 ## 0.1.6 (2026-12-11)
 
 ### 修正
