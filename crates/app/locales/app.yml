@@ -6374,6 +6374,14 @@ clip.empty:
   es: No hay archivos en el Portapapeles
   pt-BR: Não há arquivos na área de transferência
   ja: クリップボードにファイルがありません
+clip.media_failed:
+  en: Couldn't read the media on the clipboard
+  zh-TW: 無法讀取剪貼簿中的媒體內容
+  zh-CN: 无法读取剪贴板中的媒体内容
+  de: Die Medien in der Zwischenablage konnten nicht gelesen werden
+  es: No se pudo leer el contenido multimedia del Portapapeles
+  pt-BR: Não foi possível ler a mídia na área de transferência
+  ja: クリップボードのメディアを読み取れませんでした
 clip.remote_too_large:
   en: More than 512 MB can't be downloaded for the clipboard. Drag the items into a folder in simpledir instead
   zh-TW: 超過 512 MB 無法下載到剪貼簿，請改成把項目拖曳到 simpledir 裡的資料夾

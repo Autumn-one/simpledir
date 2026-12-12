@@ -155,13 +155,8 @@ fn a_virtual_drop_with_nothing_in_it_says_so(cx: &mut TestAppContext) {
     assert!(shell.ops().is_empty());
 }
 
-/// Virtual files on the clipboard (a Remote Desktop copy, an Outlook attachment) paste like a
-/// drop: written to a folder of Arke's own, moved into the current folder, listed as a copy (#221).
-#[gpui::test]
-fn virtual_files_on_the_clipboard_are_pasted(cx: &mut TestAppContext) {
-    let fs = FakeFs::new();
-    fs.insert_dir(r"C:\a", vec![]);
-    let shell = Arc::new(FakeShell::default());
+/// Capture staged files before the paste cleans up the temporary folder.
+fn record_pasted_files(shell: &FakeShell) -> Arc<Mutex<Vec<Moved>>> {
     let moved: Arc<Mutex<Vec<Moved>>> = Arc::default();
     {
         let moved = Arc::clone(&moved);
@@ -174,6 +169,17 @@ fn virtual_files_on_the_clipboard_are_pasted(cx: &mut TestAppContext) {
             }
         }));
     }
+    moved
+}
+
+/// Virtual files on the clipboard (a Remote Desktop copy, an Outlook attachment) paste like a
+/// drop: written to a folder of Arke's own, moved into the current folder, listed as a copy (#221).
+#[gpui::test]
+fn virtual_files_on_the_clipboard_are_pasted(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let moved = record_pasted_files(&shell);
     let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
     wait_until(cx, &view, "load", loaded(r"C:\a"));
     cx.run_until_parked();
@@ -214,6 +220,45 @@ fn virtual_files_on_the_clipboard_are_pasted(cx: &mut TestAppContext) {
             PathBuf::from(r"C:\a\big.bin"),
         ])
     );
+    view.update(cx, |v, _| assert_eq!(v.error, None));
+}
+
+/// Pasting the same screenshot twice saves one PNG per paste and leaves the clipboard alone.
+#[gpui::test]
+fn clipboard_bitmap_pastes_as_a_png_and_can_be_undone(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\a", vec![]);
+    let shell = Arc::new(FakeShell::default());
+    let saved = record_pasted_files(&shell);
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\a");
+    wait_until(cx, &view, "load", loaded(r"C:\a"));
+    cx.run_until_parked();
+
+    let pixels = image::RgbImage::from_raw(1, 2, vec![255, 0, 0, 0, 0, 255]).unwrap();
+    let mut bmp = std::io::Cursor::new(Vec::new());
+    pixels.write_to(&mut bmp, image::ImageFormat::Bmp).unwrap();
+    // CF_DIB is the bitmap without the 14-byte file header.
+    *shell.clipboard_bitmap.lock() = Some(bmp.into_inner()[14..].to_vec());
+    for count in 1..=2 {
+        assert!(shell.clipboard_has_files());
+        cx.simulate_keystrokes("ctrl-v");
+        wait_until(cx, &view, "screenshot pasted", |v| {
+            v.running.count() == 0 && shell.ops().len() == count
+        });
+        let (name, bytes) = saved.lock()[count - 1].clone();
+        assert_eq!(Path::new(&name).extension().unwrap(), "png");
+        assert_eq!(
+            image::guess_format(&bytes).unwrap(),
+            image::ImageFormat::Png
+        );
+        assert_eq!(image::load_from_memory(&bytes).unwrap().to_rgb8(), pixels);
+        cx.update(|_, cx| {
+            let last = crate::explorer::UndoHistory::last(cx).unwrap();
+            assert_eq!(last.verb, "op.copy");
+            assert_eq!(last.undo, Undo::Remove(vec![Path::new(r"C:\a").join(name)]));
+        });
+    }
+    assert_eq!(saved.lock().len(), 2);
     view.update(cx, |v, _| assert_eq!(v.error, None));
 }
 

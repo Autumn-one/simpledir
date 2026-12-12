@@ -111,11 +111,11 @@ pub(crate) fn parse_hdrop(hdrop: HDROP) -> Vec<PathBuf> {
 }
 
 /// Open clipboard, closed on drop.
-pub(super) struct OpenedClipboard;
+pub(crate) struct OpenedClipboard;
 
 impl OpenedClipboard {
     /// Retries for about 0.5 s while another app holds the clipboard.
-    pub(super) fn open(owner: Option<HWND>) -> Result<Self, PlatformError> {
+    pub(crate) fn open(owner: Option<HWND>) -> Result<Self, PlatformError> {
         for _ in 0..25 {
             // SAFETY: owner is None or a window created on this thread.
             if unsafe { OpenClipboard(owner) }.is_ok() {
@@ -417,7 +417,7 @@ pub fn clipboard_seq() -> u32 {
     unsafe { GetClipboardSequenceNumber() }
 }
 
-/// Whether the clipboard offers files, on disk or virtual. Doesn't open it.
+/// Whether the clipboard offers files, virtual files or media. Doesn't open it.
 pub fn clipboard_has_files() -> bool {
     // SAFETY: only checks format availability; non-blocking.
     unsafe { IsClipboardFormatAvailable(u32::from(CF_HDROP.0)) }.is_ok()

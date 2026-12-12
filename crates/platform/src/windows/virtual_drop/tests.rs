@@ -48,6 +48,21 @@ use super::safe_parts;
 use super::{CHUNK, ComThread, VirtualDrop, registered};
 use crate::types::OpProgress;
 
+/// Read a bitmap from its own HGLOBAL without touching the user's clipboard.
+pub fn clipboard_bitmap(bytes: &[u8]) -> Result<Option<VirtualDrop>, crate::error::PlatformError> {
+    use crate::windows::fileops::Global;
+    use windows::Win32::System::Ole::CF_DIB;
+    let block = Global::new(bytes)?;
+    let handle = block.handle().unwrap();
+    super::media::read_offers(
+        |id| id == u32::from(CF_DIB.0),
+        |_| {
+            // SAFETY: block owns the handle for the duration of the copy.
+            unsafe { super::media::copy_media(HGLOBAL(handle.0)) }
+        },
+    )
+}
+
 /// What an item of the fake source hands over.
 #[derive(Clone)]
 #[cfg_attr(

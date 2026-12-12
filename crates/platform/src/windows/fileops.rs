@@ -42,6 +42,7 @@ mod recycle_bin;
 mod tests;
 mod undo;
 
+pub(crate) use clipboard::OpenedClipboard;
 pub use clipboard::{
     Global, clear_clipboard_if, clipboard_files, clipboard_has_files, clipboard_seq,
     render_clipboard_on_quit, set_clipboard_files, set_clipboard_text,

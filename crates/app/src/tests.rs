@@ -284,6 +284,8 @@ struct FakeShell {
     remote_clipboard: Mutex<Option<(Arc<crate::remote_shell::RemoteItems>, u32)>>,
     /// Virtual files on the clipboard (a Remote Desktop copy), read when there are no files.
     virtual_clipboard: Mutex<Option<FakeClipboardData>>,
+    /// A screenshot with no file paths or virtual file descriptor.
+    clipboard_bitmap: Mutex<Option<Vec<u8>>>,
     seq: AtomicU32,
     /// Simulates an operation's effect on the file system (e.g. a new folder appears in FakeFs).
     on_op: Mutex<Option<OpHook>>,
@@ -1043,6 +1045,11 @@ impl Shell for FakeShell {
             "clipboard opened on the UI thread"
         );
         let data = self.virtual_clipboard.lock().as_ref().map(|d| d.0.clone());
+        if data.is_none()
+            && let Some(bitmap) = self.clipboard_bitmap.lock().as_ref()
+        {
+            return crate::platform::clipboard_bitmap(bitmap).map_err(ShellError::from);
+        }
         data.map(|d| crate::platform::VirtualDrop::take(&d))
             .transpose()
             .map_err(ShellError::from)
@@ -1070,6 +1077,7 @@ impl Shell for FakeShell {
         self.clipboard.lock().is_some()
             || self.remote_clipboard.lock().is_some()
             || self.virtual_clipboard.lock().is_some()
+            || self.clipboard_bitmap.lock().is_some()
     }
 
     fn is_local_disk(&self, path: &Path) -> bool {

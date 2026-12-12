@@ -56,6 +56,9 @@ pub enum PlatformError {
     /// There are no files to put on (or read from) the clipboard.
     #[error("there are no files on the clipboard")]
     ClipboardEmpty,
+    /// None of the media formats offered by the source could be saved.
+    #[error("could not read the media on the clipboard")]
+    ClipboardMedia,
     /// Clipboard memory could not be locked.
     #[error("the clipboard memory could not be locked")]
     ClipboardLock,

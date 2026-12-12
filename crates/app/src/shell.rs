@@ -518,6 +518,9 @@ impl From<PlatformError> for ShellError {
             PlatformError::Missing { name } => Self::Missing { name },
             PlatformError::ClipboardBusy => Self::ClipboardBusy,
             PlatformError::ClipboardEmpty => Self::ClipboardEmpty,
+            PlatformError::ClipboardMedia => {
+                std::io::Error::other(t!("clip.media_failed").into_owned()).into()
+            }
             PlatformError::ClipboardLock => Self::ClipboardLock,
             PlatformError::GlobalMemory => Self::GlobalMemory,
             PlatformError::MenuThreadStart => Self::MenuThreadStart,
@@ -949,8 +952,8 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn set_clipboard_files(&self, files: &ClipboardFiles) -> Result<u32, ShellError>;
     /// Reads files from the clipboard with the sequence number at read time; `None` if there are no files. Background thread.
     fn clipboard_files(&self) -> Result<Option<(ClipboardFiles, u32)>, ShellError>;
-    /// Reads virtual files from the clipboard (Remote Desktop, Outlook attachments, files in a zip
-    /// folder), which have no `CF_HDROP` list on disk (#221); `None` if there are none. The
+    /// Reads virtual files from the clipboard (Remote Desktop, attachments, images and other
+    /// media), which have no `CF_HDROP` list on disk (#221); `None` if there are none. The
     /// thread must be set up for it (`platform::sys::clipboard_thread`) for as long as the result
     /// is used. Background thread.
     fn clipboard_virtual_files(&self) -> Result<Option<crate::platform::VirtualDrop>, ShellError> {
@@ -988,7 +991,7 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn clear_clipboard_if(&self, seq: u32);
     /// Clipboard sequence number; changes on every content change. Does not open the clipboard or block; UI thread safe.
     fn clipboard_seq(&self) -> u32;
-    /// Whether the clipboard has files, virtual ones included (format check only, clipboard not opened). UI thread safe.
+    /// Whether a paste can create files, including from media (format check only). UI thread safe.
     fn clipboard_has_files(&self) -> bool;
 
     /// Whether the path is on a local disk: internal, USB stick, SD card or RAM disk, but not a

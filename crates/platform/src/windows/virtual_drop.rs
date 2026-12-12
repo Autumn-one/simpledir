@@ -59,14 +59,18 @@ use crate::error::PlatformError;
 /// the pieces contents in memory are written in.
 pub const CHUNK: usize = 1 << 20;
 
+mod media;
 mod reader;
 
 use reader::{Answer, Ask, Link, Opened};
 
-/// Whether the clipboard offers virtual files (a Remote Desktop copy, an Outlook attachment,
-/// a file inside a zip folder): described by a descriptor, with no `CF_HDROP` list on disk.
-/// Only checks the format, so it is cheap and never opens the clipboard.
+/// Whether a paste can make files from a descriptor or raw media, without a list of paths.
+/// Only checks formats, so it never opens the clipboard.
 pub fn clipboard_has_virtual_files() -> bool {
+    has_descriptor() || media::available()
+}
+
+fn has_descriptor() -> bool {
     let available = |name: PCWSTR| {
         // SAFETY: only checks format availability; the clipboard isn't opened.
         unsafe { IsClipboardFormatAvailable(u32::from(registered(name))) }.is_ok()
@@ -79,13 +83,17 @@ pub fn clipboard_has_virtual_files() -> bool {
 /// ([`ComThread::ole`]), which must stay alive until the files are written: the data object may
 /// be a proxy to the program that copied them (Remote Desktop's clipboard).
 pub fn clipboard_virtual_files() -> Result<Option<VirtualDrop>, PlatformError> {
-    if !clipboard_has_virtual_files() {
-        return Ok(None);
+    if !has_descriptor() {
+        return media::read();
     }
     // SAFETY: plain call; OLE is initialized on this thread by the caller.
     let data = unsafe { OleGetClipboard() }.map_err(PlatformError::from)?;
     let data = from_shell_items(&data).unwrap_or(data);
-    VirtualDrop::take(&data).map(Some)
+    // Keep the file's own name and contents in preference to a preview of it.
+    match VirtualDrop::take(&data) {
+        Err(PlatformError::VirtualNone) if media::available() => media::read(),
+        result => result.map(Some),
+    }
 }
 
 /// The data object of the shell items `data` lists (`Shell IDList Array`), made in this process,

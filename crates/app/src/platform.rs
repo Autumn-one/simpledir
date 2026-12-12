@@ -65,6 +65,8 @@ pub(crate) use unported::SharedTexture;
 /// (Windows: an `IDataObject`). Only the fake shell of the tests holds one.
 #[cfg(all(windows, test))]
 pub(crate) use ::windows::Win32::System::Com::IDataObject as DropData;
+#[cfg(all(windows, test))]
+pub(crate) use windows::virtual_drop::tests::clipboard_bitmap;
 
 pub(crate) use arke_platform::{DriveEvent, spawn_thread};
 

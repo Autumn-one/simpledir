@@ -1303,8 +1303,7 @@ impl Explorer {
             let mut verb = "op.paste";
             let result = match shell.clipboard_files() {
                 Err(e) => Err(e),
-                // No files on disk: it may still hold virtual ones (a Remote Desktop copy, an
-                // Outlook attachment), which are saved here like a drop (#221).
+                // Save virtual files and clipboard media like a drop (#221).
                 Ok(None) => {
                     // The clipboard's data object may be a proxy to the program that copied
                     // the files, so OLE stays up on this thread until they are written.
